@@ -48,11 +48,9 @@ pub fn write_grants(args: &GrantsArgs) -> Result<()> {
     let polkit = uses_polkit.then(|| render_polkit(&grants)).flatten();
     replace_file(Path::new(POLKIT_RULE), polkit.as_deref(), 0o644, None)?;
 
-    let targets = list_read_targets(&config);
-    let allow = (!targets.is_empty())
-        .then(|| render_targets(&targets).map_err(anyhow::Error::msg))
-        .transpose()?;
-    replace_file(Path::new(ALLOW_FILE), allow.as_deref(), 0o644, None)?;
+    let allow =
+        render_targets(&list_read_targets(&config)).map_err(anyhow::Error::msg)?;
+    replace_file(Path::new(ALLOW_FILE), Some(&allow), 0o644, None)?;
 
     let docker = find_program("docker");
     let helper = helper_path();
