@@ -7,7 +7,15 @@ import { TraceConditionFields } from '~/components/alerts/trace-condition-fields
 import { UnitField } from '~/components/alerts/unit-field';
 import { FieldRow } from '~/components/ui/field-row';
 import { Input } from '~/components/ui/input';
-import { getUnit, hasSubjectName, hasThreshold, isLoginKind, isProcessKind, isTraceKind } from '~/utils/alerts';
+import {
+  getUnit,
+  hasSubjectName,
+  hasThreshold,
+  isContainerKind,
+  isLoginKind,
+  isProcessKind,
+  isTraceKind,
+} from '~/utils/alerts';
 import { isLimitValid, isOptionalNumber } from '~/utils/rule-form';
 import type { RuleFormChange, RuleFormState } from '~/utils/rule-form';
 
@@ -41,8 +49,7 @@ export function ConditionFields(props: ConditionFieldsProps) {
   if (hasThreshold(kind)) {
     const direction = kind === 'cert_days' ? 'Below' : 'Above';
     const unit = getUnit(kind);
-
-    return (
+    const thresholds = (
       <FieldGrid columns={form.isWarningOpen ? 3 : 2}>
         <UnitField
           label={form.isWarningOpen ? `Critical ${direction}` : direction}
@@ -63,6 +70,28 @@ export function ConditionFields(props: ConditionFieldsProps) {
         )}
         {forField}
       </FieldGrid>
+    );
+
+    if (!isContainerKind(kind)) {
+      return thresholds;
+    }
+
+    return (
+      <>
+        <FieldGrid hint="A compose service, a Kamal service and role, or a container name, as the server page shows it.">
+          <FieldRow label="Container">
+            {({ inputId }) => (
+              <Input
+                id={inputId}
+                value={form.subjectName}
+                onValueChange={(subjectName) => onChange({ subjectName })}
+                placeholder="Any container"
+              />
+            )}
+          </FieldRow>
+        </FieldGrid>
+        {thresholds}
+      </>
     );
   }
 

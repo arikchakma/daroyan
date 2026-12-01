@@ -41,6 +41,17 @@ export const serverQueries = {
         ),
       refetchInterval: REFRESH_MS,
     }),
+  containers: (serverId: string, range: MetricRange) =>
+    queryOptions({
+      queryKey: [...serverQueries.detail(serverId).queryKey, 'containers', range],
+      queryFn: () =>
+        request(
+          apiClient.GET('/v1/servers/{server_id}/containers', {
+            params: { path: { server_id: serverId }, query: { range } },
+          })
+        ),
+      refetchInterval: REFRESH_MS,
+    }),
   access: (serverId: string) =>
     queryOptions({
       queryKey: [...serverQueries.detail(serverId).queryKey, 'access'],

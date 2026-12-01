@@ -461,6 +461,7 @@ mod tests {
                 conn.execute_batch(
                     "CREATE TABLE server_states (server_id VARCHAR); \
                      CREATE TABLE disk_states (server_id VARCHAR); \
+                     CREATE TABLE container_states (server_id VARCHAR); \
                      CREATE TABLE server_events (server_id VARCHAR); \
                      CREATE TABLE spans (server_id VARCHAR);",
                 )

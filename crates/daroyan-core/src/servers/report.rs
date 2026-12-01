@@ -1,4 +1,6 @@
-use daroyan_protocol::report::{PortState, ProcessState, Report, State, TopProcess};
+use daroyan_protocol::report::{
+    ContainerStats, PortState, ProcessState, Report, State, TopProcess,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -15,6 +17,8 @@ pub struct LastReport {
     pub ports: Vec<PortState>,
     #[serde(default)]
     pub top: Vec<TopProcess>,
+    #[serde(default)]
+    pub containers: Vec<ContainerStats>,
 }
 
 pub async fn save_report(
@@ -31,6 +35,7 @@ pub async fn save_report(
         processes: report.processes,
         ports: report.ports,
         top: report.top,
+        containers: report.containers,
     };
     database
         .update_server_report(

@@ -36,6 +36,8 @@ export const METRIC_GROUPS: { label: string; items: { kind: ConditionKind; label
       { kind: 'process_stopped', label: 'Process stopped' },
       { kind: 'process_degraded', label: 'Process degraded' },
       { kind: 'port_closed', label: 'Port closed' },
+      { kind: 'container_cpu', label: 'Container CPU' },
+      { kind: 'container_memory', label: 'Container memory' },
     ],
   },
   {
@@ -79,7 +81,16 @@ const CHECK_KINDS: ConditionKind[] = ['uptime_down', 'response_time', 'first_byt
 const CRON_KINDS: ConditionKind[] = ['cron_missed', 'cron_failed'];
 const TRACE_KINDS: ConditionKind[] = ['trace_errors', 'trace_latency'];
 const LOGIN_KINDS: ConditionKind[] = ['login_new_ip', 'login_root', 'login_after_failures'];
-const AGGREGATED_KINDS: ConditionKind[] = ['cpu', 'memory', 'disk', 'load', 'response_time', 'first_byte'];
+const CONTAINER_KINDS: ConditionKind[] = ['container_cpu', 'container_memory'];
+const AGGREGATED_KINDS: ConditionKind[] = [
+  'cpu',
+  'memory',
+  'disk',
+  'load',
+  ...CONTAINER_KINDS,
+  'response_time',
+  'first_byte',
+];
 
 export function isCheckKind(kind: ConditionKind) {
   return CHECK_KINDS.includes(kind);
@@ -91,6 +102,10 @@ export function isCronKind(kind: ConditionKind) {
 
 export function isTraceKind(kind: ConditionKind) {
   return TRACE_KINDS.includes(kind);
+}
+
+export function isContainerKind(kind: ConditionKind) {
+  return CONTAINER_KINDS.includes(kind);
 }
 
 export function isLoginKind(kind: ConditionKind) {
@@ -114,6 +129,8 @@ export function getUnit(kind: ConditionKind) {
     case 'cpu':
     case 'memory':
     case 'disk':
+    case 'container_cpu':
+    case 'container_memory':
     case 'trace_errors':
       return '%';
     case 'response_time':
@@ -596,6 +613,8 @@ export function getResolveHint(condition?: Schemas['Condition']) {
         memory: 'memory',
         disk: 'disk',
         load: 'load',
+        container_cpu: 'the container CPU',
+        container_memory: 'the container memory',
         response_time: 'the response time',
         first_byte: 'the first byte time',
         trace_errors: 'the error rate',
@@ -620,6 +639,10 @@ export function getValueHint(condition?: Schemas['Condition']) {
       return 'Disk usage when the alert fired.';
     case 'load':
       return 'Load average over 1 minute when the alert fired.';
+    case 'container_cpu':
+      return 'CPU the container used, as a share of the whole server, when the alert fired.';
+    case 'container_memory':
+      return 'Memory the container used, as a share of its limit or of the server memory when it has no limit, when the alert fired.';
     case 'response_time':
       return 'How long the check took to respond when the alert fired.';
     case 'first_byte':

@@ -1,16 +1,17 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::Utc;
 use daroyan_protocol::host::Host;
 use duckdb::params;
 
-use crate::alerts::evaluate::{Level, make_trace_reading, rate};
+use crate::alerts::evaluate::{Level, format_rate, make_trace_reading, rate};
 use crate::alerts::logins::{LOGIN_WINDOW_MS, LoginHit, find_login_hits};
 use crate::alerts::rules::{
     Condition, MAX_METRIC_GROUPS, Scope, Target, TraceRule, read_log_severity,
 };
 use crate::analytics::Analytics;
 use crate::analytics::access::Since;
+use crate::analytics::container_states::list_container_samples;
 use crate::analytics::log_lines::{
     LogMatch, OTLP_SERVER_ID, OTLP_SERVER_NAME, count_logs_by_source, list_busy_windows,
 };
@@ -29,6 +30,7 @@ use crate::servers::status::get_percent;
 const MAX_SAMPLE_GAP_MS: i64 = 60_000;
 const MAX_HITS: usize = 200;
 const MAX_TRACE_WINDOWS: u32 = 50_000;
+const CONTAINER_BUCKET_MS: i64 = 60_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BacktestHit {
@@ -123,6 +125,43 @@ pub async fn backtest_rule(
             }
             continue;
         }
+        if let (Some(name), Some(above)) =
+            (condition.container_name(), condition.critical())
+        {
+            let is_memory = matches!(condition, Condition::ContainerMemory { .. });
+            let mut groups: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
+
+            for sample in
+                list_container_samples(analytics, &server.id, since, CONTAINER_BUCKET_MS)
+                    .await?
+            {
+                if name.is_some_and(|name| name != sample.group) {
+                    continue;
+                }
+
+                let value = if is_memory {
+                    let limit = sample.mem_limit.unwrap_or(mem_total);
+                    if limit == 0 {
+                        continue;
+                    }
+                    sample.mem_used * 100.0 / limit as f64
+                } else {
+                    sample.cpu
+                };
+                groups
+                    .entry(sample.group)
+                    .or_default()
+                    .push(Sample { at: sample.at, value });
+            }
+
+            for (group, samples) in groups {
+                for (at, peak) in find_runs(&samples, above, for_ms) {
+                    hits.push(make_hit(&group, format_rate(peak), at));
+                }
+            }
+            continue;
+        }
+
         let rows = read_metric_rows(analytics, &server.id, since).await?;
         match condition {
             Condition::Offline => {

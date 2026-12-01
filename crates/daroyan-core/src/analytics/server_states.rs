@@ -32,6 +32,10 @@ pub struct StateRow {
 }
 
 impl StateRow {
+    pub fn taken_at(&self) -> i64 {
+        self.taken_at
+    }
+
     pub fn from_state(server_id: &str, state: &State) -> Self {
         Self {
             server_id: server_id.to_string(),

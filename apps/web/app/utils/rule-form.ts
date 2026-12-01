@@ -130,6 +130,8 @@ const DEFAULT_THRESHOLDS: Partial<Record<ConditionKind, string>> = {
   memory: '90',
   disk: '85',
   load: '4',
+  container_cpu: '80',
+  container_memory: '90',
   response_time: '1000',
   first_byte: '800',
   cert_days: '7',
@@ -149,6 +151,8 @@ export const CONDITION_LABELS: Record<ConditionKind, string> = {
   process_stopped: 'Process stopped',
   process_degraded: 'Process degraded',
   port_closed: 'Port closed',
+  container_cpu: 'Container CPU above a limit',
+  container_memory: 'Container memory above a limit',
   uptime_down: 'Check is down',
   response_time: 'Response time above a limit',
   first_byte: 'First byte above a limit',
@@ -516,6 +520,9 @@ export function readCondition(form: RuleFormState): Schemas['Condition'] | undef
       };
     case 'cert_days':
       return { kind, below: limit };
+    case 'container_cpu':
+    case 'container_memory':
+      return { kind, above: limit, name: form.subjectName.trim() || null };
     case 'cpu':
     case 'memory':
     case 'disk':

@@ -1,5 +1,6 @@
 pub mod access;
 pub mod archive;
+pub mod container_states;
 pub mod cron_runs;
 pub mod log_lines;
 pub mod log_parse;
@@ -23,6 +24,9 @@ use duckdb::Connection;
 use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::analytics::archive::IS_ARCHIVED;
+use crate::analytics::container_states::{
+    ContainerRow, append_containers, to_container_rows,
+};
 use crate::analytics::log_lines::{
     LogRow, OTLP_SERVER_ID, append_logs, append_volume, to_log_rows,
 };
@@ -144,6 +148,7 @@ struct ServerShare {
 struct Pending {
     states: Vec<StateRow>,
     disks: Vec<DiskRow>,
+    containers: Vec<ContainerRow>,
     events: Vec<EventRow>,
     logs: Vec<LogRow>,
     spans: Vec<SpanRow>,
@@ -151,6 +156,12 @@ struct Pending {
     metric_series: Vec<SeriesRow>,
     metric_points: Vec<PointRow>,
     shares: HashMap<String, ServerShare>,
+}
+
+impl Pending {
+    fn count_report_rows(&self) -> usize {
+        self.states.len() + self.disks.len() + self.containers.len() + self.events.len()
+    }
 }
 
 impl TryFrom<Connection> for Analytics {
@@ -225,12 +236,13 @@ impl Analytics {
         let events = &report.events[..report.events.len().min(MAX_REPORT_EVENTS)];
         let disks = to_disk_rows(server_id, &report.state);
         let events = to_event_rows(server_id, events);
-        let rows = 1 + disks.len() + events.len();
+        let state = StateRow::from_state(server_id, &report.state);
+        let containers =
+            to_container_rows(server_id, state.taken_at(), &report.containers);
+        let rows = 1 + disks.len() + events.len() + containers.len();
 
         let mut pending = lock(&self.pending);
-        if pending.states.len() + pending.disks.len() + pending.events.len()
-            >= MAX_PENDING_ROWS
-        {
+        if pending.count_report_rows() >= MAX_PENDING_ROWS {
             tracing::warn!(server_id, "dropped a report, the write buffer is full");
             return;
         }
@@ -242,16 +254,15 @@ impl Analytics {
         }
 
         share.report += rows;
-        pending.states.push(StateRow::from_state(server_id, &report.state));
+        pending.states.push(state);
         pending.disks.extend(disks);
+        pending.containers.extend(containers);
         pending.events.extend(events);
     }
 
     pub fn buffer_server_event(&self, server_id: &str, kind: &str) {
         let mut pending = lock(&self.pending);
-        if pending.states.len() + pending.disks.len() + pending.events.len()
-            >= MAX_PENDING_ROWS
-        {
+        if pending.count_report_rows() >= MAX_PENDING_ROWS {
             tracing::warn!(
                 server_id,
                 kind,
@@ -368,6 +379,7 @@ impl Analytics {
             .write(move |conn| {
                 append_states(conn, &pending.states)?;
                 append_disks(conn, &pending.disks)?;
+                append_containers(conn, &pending.containers)?;
                 append_events(conn, &pending.events)?;
                 append_spans(conn, &pending.spans, &pending.exceptions)?;
 
@@ -439,6 +451,7 @@ impl Analytics {
 
             conn.execute("DELETE FROM server_states WHERE taken_at < ?", [cutoff_ms])?;
             conn.execute("DELETE FROM disk_states WHERE taken_at < ?", [cutoff_ms])?;
+            conn.execute("DELETE FROM container_states WHERE taken_at < ?", [cutoff_ms])?;
             conn.execute("DELETE FROM server_events WHERE occurred_at < ?", [cutoff_ms])?;
 
             let mut logs = String::from("DELETE FROM log_lines WHERE logged_at < ?");
@@ -569,6 +582,10 @@ impl Analytics {
         self.write(move |conn| {
             conn.execute("DELETE FROM server_states WHERE server_id = ?", [&server_id])?;
             conn.execute("DELETE FROM disk_states WHERE server_id = ?", [&server_id])?;
+            conn.execute(
+                "DELETE FROM container_states WHERE server_id = ?",
+                [&server_id],
+            )?;
             conn.execute("DELETE FROM server_events WHERE server_id = ?", [&server_id])?;
             conn.execute(
                 "UPDATE log_lines SET server_id = ? WHERE server_id = ? AND stream = 'otlp'",
@@ -939,6 +956,7 @@ mod tests {
                 conn.execute_batch(
                     "CREATE TABLE server_states (taken_at BIGINT); \
                      CREATE TABLE disk_states (taken_at BIGINT); \
+                     CREATE TABLE container_states (taken_at BIGINT); \
                      CREATE TABLE server_events (occurred_at BIGINT); \
                      CREATE TABLE spans (started_at BIGINT); \
                      CREATE TABLE span_exceptions (occurred_at BIGINT); \
@@ -994,6 +1012,7 @@ mod tests {
                      INSERT INTO metric_points VALUES (0); \
                      CREATE TABLE server_states (taken_at BIGINT); \
                      CREATE TABLE disk_states (taken_at BIGINT); \
+                     CREATE TABLE container_states (taken_at BIGINT); \
                      CREATE TABLE server_events (occurred_at BIGINT); \
                      CREATE TABLE spans (started_at BIGINT); \
                      CREATE TABLE span_exceptions (occurred_at BIGINT); \
@@ -1125,6 +1144,7 @@ mod tests {
                      INSERT INTO metric_points (series_id, taken_at) VALUES (1, 0); \
                      CREATE TABLE server_states (taken_at BIGINT); \
                      CREATE TABLE disk_states (taken_at BIGINT); \
+                     CREATE TABLE container_states (taken_at BIGINT); \
                      CREATE TABLE server_events (occurred_at BIGINT); \
                      CREATE TABLE spans (started_at BIGINT); \
                      CREATE TABLE span_exceptions (occurred_at BIGINT); \

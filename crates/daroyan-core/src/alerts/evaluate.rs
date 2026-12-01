@@ -4,6 +4,7 @@ use crate::alerts::rules::{
     Condition, LogGroup, TraceMeasure, TraceRule, format_duration, format_ms,
     make_trace_subject,
 };
+use crate::analytics::container_states::{ContainerGroup, group_containers};
 use crate::analytics::metrics::query::{MetricMeasure, format_metric_value};
 use crate::analytics::spans::SpanStat;
 use crate::servers::report::LastReport;
@@ -151,9 +152,55 @@ pub fn find_readings(
             .filter(|(port, _)| !port.open)
             .map(|(_, label)| make_reading(&label, 1.0, "Closed".to_string()))
             .collect(),
+        Condition::ContainerCpu { .. } | Condition::ContainerMemory { .. } => {
+            let groups = group_containers(&report.containers);
+            find_container_readings(condition, &groups, server.mem_total, None)
+        }
         _ => Vec::new(),
     };
     Some(readings)
+}
+
+pub fn find_container_readings(
+    condition: &Condition,
+    groups: &[ContainerGroup],
+    mem_total: u64,
+    windowed: Option<&[(String, f64)]>,
+) -> Vec<Reading> {
+    let Some(name) = condition.container_name() else {
+        return Vec::new();
+    };
+    let is_memory = matches!(condition, Condition::ContainerMemory { .. });
+
+    let values: Vec<(String, f64)> = match windowed {
+        Some(values) => values.to_vec(),
+        None => groups
+            .iter()
+            .map(|group| {
+                let value = if is_memory { group.mem_used as f64 } else { group.cpu };
+                (group.group.clone(), value)
+            })
+            .collect(),
+    };
+
+    values
+        .into_iter()
+        .filter(|(group, _)| name.is_none_or(|name| group == name))
+        .filter_map(|(group, value)| {
+            let value = if is_memory {
+                let limit = groups
+                    .iter()
+                    .find(|known| known.group == group)
+                    .and_then(|known| known.mem_limit)
+                    .unwrap_or(mem_total);
+                (limit > 0).then(|| value * 100.0 / limit as f64)?
+            } else {
+                value
+            };
+
+            Some(make_reading(&group, value, format_rate(value)))
+        })
+        .collect()
 }
 
 pub const NO_DATA: &str = "No data";
@@ -244,7 +291,7 @@ pub fn format_percent(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use daroyan_protocol::report::{
-        DiskState, PortState, ProcessState, ProcessStatus, State,
+        ContainerStats, DiskState, PortState, ProcessState, ProcessStatus, State,
     };
 
     use super::*;
@@ -284,6 +331,7 @@ mod tests {
                 latency_ms: None,
             }],
             top: Vec::new(),
+            containers: Vec::new(),
         }
     }
 
@@ -395,6 +443,63 @@ mod tests {
             []
         );
         assert!(rate(&Condition::ProcessDegraded { name: None }, None, 1.0) != Level::Ok);
+    }
+
+    #[test]
+    fn reads_container_cpu_and_memory_per_group() {
+        let container = |name: &str, group: &str, cpu: f32, mem_used: u64, mem_limit| {
+            ContainerStats {
+                id: name.to_string(),
+                name: name.to_string(),
+                group: group.to_string(),
+                source: None,
+                cpu,
+                mem_used,
+                mem_limit,
+                net_in_speed: None,
+                net_out_speed: None,
+                read_speed: None,
+                write_speed: None,
+            }
+        };
+        let report = LastReport {
+            containers: vec![
+                container("demo-worker-1", "demo-worker", 0.5, 30, None),
+                container("demo-worker-2", "demo-worker", 0.25, 20, None),
+                container("demo-api-web-1", "demo-api-web", 4.0, 90, Some(100)),
+            ],
+            ..make_report()
+        };
+        let server = ServerSnapshot {
+            is_connected: true,
+            mem_total: 200,
+            report: Some(&report),
+            log_counts: &[],
+        };
+
+        let cpu =
+            find_readings(&Condition::ContainerCpu { above: 1.0, name: None }, &server)
+                .unwrap();
+        assert_eq!(cpu.len(), 2);
+        assert_eq!(cpu[0], make_reading("demo-api-web", 4.0, "4%".to_string()));
+        assert_eq!(cpu[1], make_reading("demo-worker", 0.75, "0.8%".to_string()));
+
+        let memory = Condition::ContainerMemory {
+            above: 50.0,
+            name: Some("demo-worker".to_string()),
+        };
+        assert_eq!(
+            find_readings(&memory, &server).unwrap(),
+            [make_reading("demo-worker", 25.0, "25%".to_string())]
+        );
+
+        let groups = group_containers(&report.containers);
+        let windowed = [("demo-api-web".to_string(), 95.0)];
+        let memory = Condition::ContainerMemory { above: 50.0, name: None };
+        assert_eq!(
+            find_container_readings(&memory, &groups, 200, Some(&windowed)),
+            [make_reading("demo-api-web", 95.0, "95%".to_string())]
+        );
     }
 
     #[test]

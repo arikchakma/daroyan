@@ -999,6 +999,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/servers/{server_id}/containers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_server_containers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/servers/{server_id}/events": {
         parameters: {
             query?: never;
@@ -1490,6 +1506,18 @@ export interface components {
             kind: "port_closed";
             name?: string | null;
         } | {
+            /** Format: double */
+            above: number;
+            /** @enum {string} */
+            kind: "container_cpu";
+            name?: string | null;
+        } | {
+            /** Format: double */
+            above: number;
+            /** @enum {string} */
+            kind: "container_memory";
+            name?: string | null;
+        } | {
             /** Format: int32 */
             count: number;
             group_by?: components["schemas"]["LogGroup"];
@@ -1594,6 +1622,56 @@ export interface components {
             min_running: number;
             /** Format: int32 */
             running: number;
+        };
+        ContainerGroup: {
+            /** Format: double */
+            cpu: number;
+            group: string;
+            /** Format: int64 */
+            mem_limit?: number | null;
+            /** Format: int64 */
+            mem_used: number;
+            names: string[];
+            /** Format: int64 */
+            net_in_speed?: number | null;
+            /** Format: int64 */
+            net_out_speed?: number | null;
+            /** Format: int64 */
+            read_speed?: number | null;
+            source?: components["schemas"]["ContainerSource"] | null;
+            /** Format: int64 */
+            write_speed?: number | null;
+        };
+        ContainerPoint: {
+            /** Format: int64 */
+            at: number;
+            /** Format: double */
+            cpu: number;
+            group: string;
+            /** Format: double */
+            mem_used: number;
+        };
+        /** @enum {string} */
+        ContainerSource: "compose" | "kamal";
+        ContainerStats: {
+            /** Format: float */
+            cpu: number;
+            group: string;
+            id: string;
+            /** Format: int64 */
+            mem_limit?: number | null;
+            /** Format: int64 */
+            mem_used: number;
+            name: string;
+            /** Format: int64 */
+            net_in_speed?: number | null;
+            /** Format: int64 */
+            net_out_speed?: number | null;
+            /** Format: int64 */
+            read_speed?: number | null;
+            source?: components["schemas"]["ContainerSource"] | null;
+            /** Format: int64 */
+            write_speed?: number | null;
         };
         CreateAlertMuteBody: {
             check_id?: string | null;
@@ -2092,6 +2170,7 @@ export interface components {
             trace_id: string;
         };
         LastReport: {
+            containers?: components["schemas"]["ContainerStats"][];
             ports: components["schemas"]["PortState"][];
             processes: components["schemas"]["ProcessState"][];
             state: components["schemas"]["State"];
@@ -2498,6 +2577,12 @@ export interface components {
             cron_ids: string[];
             /** @enum {string} */
             kind: "crons";
+        };
+        ServerContainers: {
+            /** Format: int64 */
+            bucket_ms: number;
+            groups: components["schemas"]["ContainerGroup"][];
+            points: components["schemas"]["ContainerPoint"][];
         };
         ServerDetail: {
             /** Format: date-time */
@@ -4748,6 +4833,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Command"];
+                };
+            };
+        };
+    };
+    get_server_containers: {
+        parameters: {
+            query?: {
+                /** @description 1h, 6h, 24h, 7d or 30d */
+                range?: string;
+            };
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerContainers"];
                 };
             };
         };

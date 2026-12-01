@@ -38,6 +38,14 @@ pub enum Condition {
     PortClosed {
         name: Option<String>,
     },
+    ContainerCpu {
+        above: f64,
+        name: Option<String>,
+    },
+    ContainerMemory {
+        above: f64,
+        name: Option<String>,
+    },
     Logs {
         level: String,
         count: u32,
@@ -327,6 +335,8 @@ impl Condition {
             | Self::Memory { above }
             | Self::Disk { above }
             | Self::Load { above }
+            | Self::ContainerCpu { above, .. }
+            | Self::ContainerMemory { above, .. }
             | Self::ResponseTime { above }
             | Self::FirstByte { above }
             | Self::TraceErrors { above, .. }
@@ -438,9 +448,20 @@ impl Condition {
                 | Self::Memory { .. }
                 | Self::Disk { .. }
                 | Self::Load { .. }
+                | Self::ContainerCpu { .. }
+                | Self::ContainerMemory { .. }
                 | Self::ResponseTime { .. }
                 | Self::FirstByte { .. }
         )
+    }
+
+    pub fn container_name(&self) -> Option<Option<&str>> {
+        match self {
+            Self::ContainerCpu { name, .. } | Self::ContainerMemory { name, .. } => {
+                Some(name.as_deref())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -670,6 +691,8 @@ pub fn validate_options(
         Condition::Cpu { above }
         | Condition::Memory { above }
         | Condition::Disk { above }
+        | Condition::ContainerCpu { above, .. }
+        | Condition::ContainerMemory { above, .. }
             if !(0.0..100.0).contains(above) =>
         {
             return invalid("The threshold must be between 0 and 100 percent");
@@ -688,6 +711,8 @@ pub fn validate_options(
         Condition::ProcessStopped { name: Some(name) }
         | Condition::ProcessDegraded { name: Some(name) }
         | Condition::PortClosed { name: Some(name) }
+        | Condition::ContainerCpu { name: Some(name), .. }
+        | Condition::ContainerMemory { name: Some(name), .. }
             if name.trim().is_empty() =>
         {
             return invalid("Leave the name out to match any, or give a name");
@@ -923,6 +948,13 @@ pub fn describe_condition(condition: &Condition, for_secs: u32) -> String {
         Condition::PortClosed { name } => {
             format!("{} closed", name.as_deref().unwrap_or("A port"))
         }
+        Condition::ContainerCpu { above, name } => {
+            format!("{} CPU above {above}%", name.as_deref().unwrap_or("Container"))
+        }
+        Condition::ContainerMemory { above, name } => format!(
+            "{} memory above {above}% of its limit",
+            name.as_deref().unwrap_or("Container")
+        ),
         Condition::UptimeDown => "Uptime check down".to_string(),
         Condition::ResponseTime { above } => {
             format!("Response time above {}", format_ms(*above))
@@ -1010,6 +1042,8 @@ pub fn describe_rule(
             Condition::Cpu { .. }
             | Condition::Memory { .. }
             | Condition::Disk { .. }
+            | Condition::ContainerCpu { .. }
+            | Condition::ContainerMemory { .. }
             | Condition::TraceErrors { .. } => format!("{warning}%"),
             _ => warning.to_string(),
         };

@@ -2,11 +2,20 @@ import type { Schemas } from '@daroyan/client';
 
 import type { SpecProps } from '~/components/servers/spec';
 import type { UsageTone } from '~/components/servers/usage-ring';
-import { formatPercent, getPercent } from '~/utils/format';
+import type { MetricRange } from '~/queries/servers';
+import { DAY_MS, HOUR_MS, formatPercent, getPercent } from '~/utils/format';
 
 type ServerItem = Schemas['ServerItem'];
 
 export const CRITICAL_PERCENT = 90;
+
+export const METRIC_RANGE_MS: Record<MetricRange, number> = {
+  '1h': HOUR_MS,
+  '6h': 6 * HOUR_MS,
+  '24h': DAY_MS,
+  '7d': 7 * DAY_MS,
+  '30d': 30 * DAY_MS,
+};
 const WARNING_PERCENT = 75;
 
 export function isServerLive(server: ServerItem) {

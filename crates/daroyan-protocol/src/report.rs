@@ -12,6 +12,38 @@ pub struct Report {
     pub events: Vec<Event>,
     #[serde(default)]
     pub top: Vec<TopProcess>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub containers: Vec<ContainerStats>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct ContainerStats {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    #[serde(default)]
+    pub source: Option<ContainerSource>,
+    pub cpu: f32,
+    pub mem_used: u64,
+    #[serde(default)]
+    pub mem_limit: Option<u64>,
+    #[serde(default)]
+    pub net_in_speed: Option<u64>,
+    #[serde(default)]
+    pub net_out_speed: Option<u64>,
+    #[serde(default)]
+    pub read_speed: Option<u64>,
+    #[serde(default)]
+    pub write_speed: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerSource {
+    Compose,
+    Kamal,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

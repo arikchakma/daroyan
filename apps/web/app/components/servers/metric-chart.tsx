@@ -11,6 +11,7 @@ import { cn } from '~/utils/classname';
 import { DAY_MS, formatClock, formatDate } from '~/utils/format';
 
 const CHART_HEIGHT = 112;
+const STACKED_FILL_OPACITY = 0.28;
 
 export type ChartSeries = {
   label: string;
@@ -23,6 +24,8 @@ type ChartRow = {
   at: number;
   series: string;
   value: number | null;
+  base: number | null;
+  top: number | null;
 };
 
 type MetricChartProps = {
@@ -44,6 +47,7 @@ type MetricChartProps = {
   legend?: ReactNode;
   footer?: ReactNode;
   height?: number;
+  isStacked?: boolean;
 };
 
 function formatTick(value: number, from: number, to: number) {
@@ -64,17 +68,22 @@ function getLineColor(line: Pick<ChartSeries, 'isSecondary' | 'color'>) {
   return line.isSecondary ? 'var(--color-chart-secondary)' : 'var(--color-chart-primary)';
 }
 
-function buildRows(series: ChartSeries[], times: number[], bucketMs: number) {
+function buildRows(series: ChartSeries[], times: number[], bucketMs: number, isStacked: boolean) {
   const rows: ChartRow[] = [];
   times.forEach((at, index) => {
     const previous = times[index - 1];
     if (previous !== undefined && at - previous > bucketMs * 1.5) {
       for (const line of series) {
-        rows.push({ at: previous + bucketMs, series: line.label, value: null });
+        rows.push({ at: previous + bucketMs, series: line.label, value: null, base: null, top: null });
       }
     }
+
+    let total = 0;
     for (const line of series) {
-      rows.push({ at, series: line.label, value: line.values[index] ?? null });
+      const value = line.values[index] ?? null;
+      const base = isStacked ? total : 0;
+      total += value ?? 0;
+      rows.push({ at, series: line.label, value, base, top: value === null ? null : base + value });
     }
   });
   return rows;
@@ -106,10 +115,11 @@ export function MetricChart(props: MetricChartProps) {
     legend,
     footer,
     height = CHART_HEIGHT,
+    isStacked = false,
   } = props;
 
   const { definition, rowsByTime } = useMemo(() => {
-    const rows = buildRows(series, times, bucketMs);
+    const rows = buildRows(series, times, bucketMs, isStacked);
     const rowsByTime = new Map<number, ChartRow[]>();
     for (const row of rows) {
       if (row.value !== null) {
@@ -137,13 +147,23 @@ export function MetricChart(props: MetricChartProps) {
         ...lines.map((line) =>
           areaY(
             rows.filter((row) => row.series === line.label),
-            {
-              id: `${line.label}-area`,
-              x: 'at',
-              y: 'value',
-              fill: `url(#area-${series.indexOf(line)})`,
-              curve: SMOOTH_CURVE,
-            }
+            isStacked
+              ? {
+                  id: `${line.label}-area`,
+                  x: 'at',
+                  y1: 'base',
+                  y2: 'top',
+                  fill: getLineColor(line),
+                  fillOpacity: STACKED_FILL_OPACITY,
+                  curve: SMOOTH_CURVE,
+                }
+              : {
+                  id: `${line.label}-area`,
+                  x: 'at',
+                  y: 'value',
+                  fill: `url(#area-${series.indexOf(line)})`,
+                  curve: SMOOTH_CURVE,
+                }
           )
         ),
         ...(hasLimit
@@ -174,9 +194,9 @@ export function MetricChart(props: MetricChartProps) {
             {
               id: line.label,
               x: 'at',
-              y: 'value',
+              y: isStacked ? 'top' : 'value',
               stroke: getLineColor(line),
-              strokeWidth: 2,
+              strokeWidth: isStacked ? 1.5 : 2,
               curve: SMOOTH_CURVE,
             }
           )
@@ -185,7 +205,7 @@ export function MetricChart(props: MetricChartProps) {
           dot(getLoneRows(rows.filter((row) => row.series === line.label)), {
             id: `${line.label}-dot`,
             x: 'at',
-            y: 'value',
+            y: isStacked ? 'top' : 'value',
             r: 2,
             fill: getLineColor(line),
           })
@@ -229,7 +249,7 @@ export function MetricChart(props: MetricChartProps) {
     });
 
     return { definition, rowsByTime };
-  }, [series, times, from, to, bucketMs, min, max, limit, limitLabel]);
+  }, [series, times, from, to, bucketMs, min, max, limit, limitLabel, isStacked]);
 
   return (
     <div className="@container flex min-w-0 flex-col gap-2.5 rounded-2xl border border-border-ring bg-surface-default px-4 pt-3.5 pb-3 shadow-card">
@@ -293,13 +313,19 @@ export function MetricChart(props: MetricChartProps) {
 
 type ChartLegendProps = {
   items: { label: string; isSecondary?: boolean; color?: string }[];
+  isWrapped?: boolean;
 };
 
 export function ChartLegend(props: ChartLegendProps) {
-  const { items } = props;
+  const { items, isWrapped = false } = props;
 
   return (
-    <div className="flex shrink-0 flex-wrap gap-x-3 gap-y-0.5 @[13rem]:flex-col @[13rem]:items-end">
+    <div
+      className={cn(
+        'flex shrink-0 flex-wrap gap-x-3 gap-y-0.5',
+        isWrapped ? 'max-w-64 @[13rem]:justify-end' : '@[13rem]:flex-col @[13rem]:items-end'
+      )}
+    >
       {items.map((item) => (
         <div key={item.label} className="flex items-center gap-1.25">
           <span className="size-1.5 rounded-full" style={{ backgroundColor: getLineColor(item) }} />
