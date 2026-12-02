@@ -406,7 +406,7 @@ impl Archive {
         }
 
         let purge = Purge::at(Utc::now().timestamp_millis(), retention);
-        match self.tidy_tables(analytics, purge).await {
+        match self.tidy_tables(purge).await {
             Ok(done) => tracing::info!(
                 merged = done.merged,
                 expired = done.expired,

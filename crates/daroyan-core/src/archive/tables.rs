@@ -11,6 +11,7 @@ use crate::analytics::archive::tables::{
     TABLES, Table, TableFiles, first_ingested, merge_files, read_table_watermarks,
     restore_tables, stage_table, write_table_watermark,
 };
+use crate::analytics::archive::upkeep::open_merge_db;
 use crate::analytics::{Analytics, Purge};
 use crate::archive::{Archive, EXPORT_SETTLE_MS, Export, reset_dir};
 use crate::error::{Error, Result};
@@ -215,18 +216,14 @@ impl Archive {
         })
     }
 
-    pub async fn tidy_tables(
-        &self,
-        analytics: &Analytics,
-        purge: Purge,
-    ) -> Result<TableTidy> {
+    pub async fn tidy_tables(&self, purge: Purge) -> Result<TableTidy> {
         let staging = reset_dir(self.work_dir.join("table-upkeep")).await?;
         let today = purge.now_ms.div_euclid(DAY_MS);
 
         let mut tidy = TableTidy::default();
         let mut failed = None;
         for table in TABLES.into_iter().filter(|table| !table.is_snapshot()) {
-            let tidied = self.tidy_table(analytics, table, purge, today, &staging).await;
+            let tidied = self.tidy_table(table, purge, today, &staging).await;
             match tidied {
                 Ok(done) => {
                     tidy.merged += done.merged;
@@ -250,7 +247,6 @@ impl Archive {
 
     async fn tidy_table(
         &self,
-        analytics: &Analytics,
         table: Table,
         purge: Purge,
         today: i64,
@@ -274,7 +270,7 @@ impl Archive {
         }
 
         for files in days.into_values().filter(|files| files.len() > 1) {
-            self.merge_day(analytics, table, &files, staging).await?;
+            self.merge_day(table, &files, staging).await?;
             tidy.merged += files.len();
         }
 
@@ -283,7 +279,6 @@ impl Archive {
 
     async fn merge_day(
         &self,
-        analytics: &Analytics,
         table: Table,
         files: &[TableFile],
         staging: &std::path::Path,
@@ -296,10 +291,12 @@ impl Archive {
         let locals = self.download_all(files, &dir).await?;
 
         let merged = dir.join("merged.parquet");
-        let target = merged.clone();
-        analytics
-            .read(move |conn| merge_files(conn, &locals, &target))
-            .await?;
+        let (target, temp_dir) = (merged.clone(), dir.join("tmp"));
+        tokio::task::spawn_blocking(move || {
+            let conn = open_merge_db(&temp_dir)?;
+            merge_files(&conn, &locals, &target)
+        })
+        .await??;
 
         let path = self.table_file_path(table, first.from, last.until);
         self.upload_file(&merged, &path).await?;
@@ -688,7 +685,7 @@ mod tests {
             metric_rollup_days: 90,
         };
         let purge = Purge::at(41 * day, retention);
-        let tidy = archive.tidy_tables(&analytics, purge).await.unwrap();
+        let tidy = archive.tidy_tables(purge).await.unwrap();
         assert_eq!((tidy.deleted, tidy.expired, tidy.merged), (1, 0, 2));
 
         let events: Vec<String> = list(&store)
@@ -712,7 +709,7 @@ mod tests {
         );
 
         let purge = Purge::at(100 * day, retention);
-        let tidy = archive.tidy_tables(&analytics, purge).await.unwrap();
+        let tidy = archive.tidy_tables(purge).await.unwrap();
         assert_eq!(tidy.expired, 1);
 
         std::fs::remove_dir_all(dir).ok();
