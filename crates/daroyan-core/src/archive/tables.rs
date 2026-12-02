@@ -2,18 +2,18 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
-use futures_util::{StreamExt, TryStreamExt};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use object_store::ObjectStoreExt;
 use object_store::path::Path;
 
 use crate::analytics::archive::DAY_MS;
 use crate::analytics::archive::tables::{
-    TABLES, Table, TableFiles, merge_files, read_table_watermarks, restore_tables,
-    stage_table, write_table_watermark,
+    TABLES, Table, TableFiles, first_ingested, merge_files, read_table_watermarks,
+    restore_tables, stage_table, write_table_watermark,
 };
-use crate::analytics::{Analytics, Purge, delete_subject_rows};
+use crate::analytics::{Analytics, Purge};
 use crate::archive::{Archive, EXPORT_SETTLE_MS, Export, reset_dir};
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 const TABLE_ROOT: &str = "tables/v1";
 const SNAPSHOT: &str = "snapshot.parquet";
@@ -29,10 +29,10 @@ pub struct TableFile {
 impl TableFile {
     fn parse(path: Path) -> Option<Self> {
         let name = path.filename()?.strip_suffix(".parquet")?;
-        let (from, until) = name.split_once('-')?;
+        let (from, until) = name.rsplit_once('-')?;
         let (from, until) = (from.parse().ok()?, until.parse().ok()?);
 
-        Some(Self { path, from, until })
+        (from < until).then_some(Self { path, from, until })
     }
 }
 
@@ -126,23 +126,22 @@ impl Archive {
         let mut export = Export::default();
         let mut failed = None;
         for table in TABLES {
-            let from = watermarks.get(table.name).copied().unwrap_or_default();
-            if !table.is_snapshot() && until <= from {
-                continue;
-            }
+            let watermark = watermarks.get(table.name).copied();
+            let exported = if table.is_snapshot() {
+                self.export_snapshot(analytics, table, &staging).await
+            } else {
+                self.export_rows(analytics, table, watermark, until, &staging).await
+            };
 
-            match self.export_table(analytics, table, from, until, &staging).await {
-                Ok(done) => {
-                    export.files += done.files;
-                    export.rows += done.rows;
-                    export.bytes += done.bytes;
-                }
+            match exported {
+                Ok(done) => export += done,
                 Err(error) => {
                     tracing::error!(%error, table = table.name, "archive a table");
                     failed.get_or_insert(error);
                 }
             }
         }
+
         tokio::fs::remove_dir_all(&staging).await.ok();
 
         match failed {
@@ -151,12 +150,53 @@ impl Archive {
         }
     }
 
-    async fn export_table(
+    async fn export_rows(
         &self,
         analytics: &Analytics,
         table: Table,
-        from: i64,
+        watermark: Option<i64>,
         until: i64,
+        staging: &std::path::Path,
+    ) -> Result<Export> {
+        let mut export = Export::default();
+        let mut after = watermark;
+        while let Some(first) = analytics
+            .read(move |conn| first_ingested(conn, table, after, until))
+            .await?
+        {
+            let from = after.unwrap_or(first - 1);
+            let end = until.min(to_day_end(first));
+            let path = self.table_file_path(table, from, end);
+            export += self
+                .export_file(analytics, table, (from, end), &path, staging)
+                .await?;
+
+            analytics
+                .write(move |conn| write_table_watermark(conn, table, end))
+                .await?;
+            after = Some(end);
+        }
+
+        Ok(export)
+    }
+
+    async fn export_snapshot(
+        &self,
+        analytics: &Analytics,
+        table: Table,
+        staging: &std::path::Path,
+    ) -> Result<Export> {
+        let path = self.snapshot_path(table);
+
+        self.export_file(analytics, table, (0, 0), &path, staging).await
+    }
+
+    async fn export_file(
+        &self,
+        analytics: &Analytics,
+        table: Table,
+        (from, until): (i64, i64),
+        path: &Path,
         staging: &std::path::Path,
     ) -> Result<Export> {
         let local = staging.join(format!("{}.parquet", table.name));
@@ -165,25 +205,14 @@ impl Archive {
             .read(move |conn| stage_table(conn, table, from, until, &target))
             .await?;
 
-        let mut export = Export::default();
-        if rows > 0 || table.is_snapshot() {
-            let path = match table.is_snapshot() {
-                true => self.snapshot_path(table),
-                false => self.table_file_path(table, from, until),
-            };
-            export.bytes = self.upload_file(&local, &path).await?;
-            export.files = 1;
-            export.rows = i64::try_from(rows).unwrap_or(i64::MAX);
-        }
+        let bytes = self.upload_file(&local, path).await;
         tokio::fs::remove_file(&local).await.ok();
 
-        if !table.is_snapshot() {
-            analytics
-                .write(move |conn| write_table_watermark(conn, table, until))
-                .await?;
-        }
-
-        Ok(export)
+        Ok(Export {
+            files: 1,
+            rows: i64::try_from(rows).unwrap_or(i64::MAX),
+            bytes: bytes?,
+        })
     }
 
     pub async fn tidy_tables(
@@ -210,6 +239,7 @@ impl Archive {
                 }
             }
         }
+
         tokio::fs::remove_dir_all(&staging).await.ok();
 
         match failed {
@@ -228,19 +258,14 @@ impl Archive {
     ) -> Result<TableTidy> {
         let Chain { kept, superseded } = Chain::plan(self.list_table_files(table).await?);
         let cutoff = table.cutoff_ms(&purge);
-
-        let mut tidy = TableTidy::default();
-        for file in &superseded {
-            self.store.delete(&file.path).await?;
-            tidy.deleted += 1;
-        }
-
         let (expired, live): (Vec<TableFile>, Vec<TableFile>) =
             kept.into_iter().partition(|file| file.until < cutoff);
-        for file in &expired {
-            self.store.delete(&file.path).await?;
-            tidy.expired += 1;
-        }
+
+        let mut tidy = TableTidy {
+            deleted: self.delete_files(&superseded).await?,
+            expired: self.delete_files(&expired).await?,
+            ..TableTidy::default()
+        };
 
         let mut days: BTreeMap<i64, Vec<TableFile>> = BTreeMap::new();
         for file in live.into_iter().filter(|file| file.until.div_euclid(DAY_MS) < today)
@@ -263,6 +288,10 @@ impl Archive {
         files: &[TableFile],
         staging: &std::path::Path,
     ) -> Result<()> {
+        let (Some(first), Some(last)) = (files.first(), files.last()) else {
+            return Ok(());
+        };
+
         let dir = reset_dir(staging.join(table.name)).await?;
         let locals = self.download_all(files, &dir).await?;
 
@@ -272,15 +301,27 @@ impl Archive {
             .read(move |conn| merge_files(conn, &locals, &target))
             .await?;
 
-        let (from, until) = (files[0].from, files[files.len() - 1].until);
-        self.upload_file(&merged, &self.table_file_path(table, from, until))
-            .await?;
-        for file in files {
-            self.store.delete(&file.path).await?;
-        }
+        let path = self.table_file_path(table, first.from, last.until);
+        self.upload_file(&merged, &path).await?;
+
+        self.delete_files(files).await?;
         tokio::fs::remove_dir_all(&dir).await.ok();
 
         Ok(())
+    }
+
+    async fn delete_files(&self, files: &[TableFile]) -> Result<usize> {
+        if files.is_empty() {
+            return Ok(0);
+        }
+
+        let paths: Vec<_> = files.iter().map(|file| Ok(file.path.clone())).collect();
+        self.store
+            .delete_stream(stream::iter(paths).boxed())
+            .try_collect::<Vec<_>>()
+            .await?;
+
+        Ok(files.len())
     }
 
     async fn download_all(
@@ -295,26 +336,32 @@ impl Archive {
                 let local = dir.join(format!("{index}.parquet"));
                 async move {
                     self.download(&file.path, &local).await?;
-                    Ok::<_, crate::error::Error>(local)
+                    Ok::<_, Error>(local)
                 }
             })
             .collect();
 
-        futures_util::stream::iter(downloads)
-            .buffered(DOWNLOADS)
-            .try_collect()
-            .await
+        stream::iter(downloads).buffered(DOWNLOADS).try_collect().await
     }
 
     pub async fn restore_tables(&self, analytics: &Analytics) -> Result<TableRestore> {
         let watermarks = analytics.read(read_table_watermarks).await?;
-        if !watermarks.is_empty() {
+
+        let mut behind = Vec::new();
+        for table in TABLES.into_iter().filter(|table| !table.is_snapshot()) {
+            let after = watermarks.get(table.name).copied();
+            let chain = Chain::plan(self.list_table_files(table).await?);
+            if chain.until() > after {
+                behind.push((table, after, chain));
+            }
+        }
+
+        if behind.is_empty() {
             return Ok(TableRestore::default());
         }
 
         let staging = reset_dir(self.work_dir.join("restore")).await?;
-        let restored = self.download_tables(&staging).await;
-        let restored = match restored {
+        let restored = match self.download_tables(behind, &staging).await {
             Ok(restored) => restored,
             Err(error) => {
                 tokio::fs::remove_dir_all(&staging).await.ok();
@@ -326,9 +373,8 @@ impl Archive {
             tables: restored.iter().filter(|table| !table.files.is_empty()).count(),
             files: restored.iter().map(|table| table.files.len()).sum(),
         };
-        let loaded = analytics
-            .write(move |conn| restore_tables(conn, &restored, delete_subject_rows))
-            .await;
+        let loaded = analytics.write(move |conn| restore_tables(conn, &restored)).await;
+
         tokio::fs::remove_dir_all(&staging).await.ok();
         loaded?;
 
@@ -337,34 +383,45 @@ impl Archive {
 
     async fn download_tables(
         &self,
+        behind: Vec<(Table, Option<i64>, Chain)>,
         staging: &std::path::Path,
     ) -> Result<Vec<TableFiles>> {
         let mut restored = Vec::with_capacity(TABLES.len());
-        for table in TABLES {
+        for table in TABLES.into_iter().filter(|table| table.is_snapshot()) {
             let dir = reset_dir(staging.join(table.name)).await?;
+            let path = self.snapshot_path(table);
+            let files = match self.store.head(&path).await {
+                Ok(_) => {
+                    let local = dir.join(SNAPSHOT);
+                    self.download(&path, &local).await?;
+                    vec![local]
+                }
+                Err(object_store::Error::NotFound { .. }) => Vec::new(),
+                Err(error) => return Err(error.into()),
+            };
 
-            if table.is_snapshot() {
-                let path = self.snapshot_path(table);
-                let files = match self.store.head(&path).await {
-                    Ok(_) => {
-                        let local = dir.join(SNAPSHOT);
-                        self.download(&path, &local).await?;
-                        vec![local]
-                    }
-                    Err(object_store::Error::NotFound { .. }) => Vec::new(),
-                    Err(error) => return Err(error.into()),
-                };
-                restored.push(TableFiles { table, files, until: None });
-                continue;
-            }
+            restored.push(TableFiles { table, files, after: None, until: None });
+        }
 
-            let chain = Chain::plan(self.list_table_files(table).await?);
-            let files = self.download_all(&chain.kept, &dir).await?;
-            restored.push(TableFiles { table, files, until: chain.until() });
+        for (table, after, chain) in behind {
+            let dir = reset_dir(staging.join(table.name)).await?;
+            let until = chain.until();
+            let missing: Vec<TableFile> = chain
+                .kept
+                .into_iter()
+                .filter(|file| Some(file.until) > after)
+                .collect();
+            let files = self.download_all(&missing, &dir).await?;
+
+            restored.push(TableFiles { table, files, after, until });
         }
 
         Ok(restored)
     }
+}
+
+fn to_day_end(at: i64) -> i64 {
+    (at.div_euclid(DAY_MS) + 1) * DAY_MS - 1
 }
 
 #[cfg(test)]
@@ -381,7 +438,8 @@ mod tests {
     use super::{Chain, TableFile};
     use crate::analytics::archive::DAY_MS;
     use crate::analytics::archive::tables::{
-        Subject, TABLES, record_deletion, stage_table,
+        Subject, TABLES, read_table_watermarks, record_deletion, stage_table,
+        write_table_watermark,
     };
     use crate::analytics::{Analytics, Purge, Retention};
     use crate::archive::Archive;
@@ -488,7 +546,7 @@ mod tests {
 
         let target = open(&dir.join("target"));
         let restored = archive.restore_tables(&target).await.unwrap();
-        assert_eq!((restored.tables, restored.files), (5, 5));
+        assert_eq!((restored.tables, restored.files), (4, 4));
 
         let events: Vec<String> = target
             .run(|conn| {
@@ -501,6 +559,80 @@ mod tests {
 
         let skipped = archive.restore_tables(&target).await.unwrap();
         assert_eq!(skipped.files, 0);
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn splits_exports_by_day_and_catches_up_a_database_that_is_behind() {
+        let dir = std::env::temp_dir()
+            .join(format!("daroyan-table-behind-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let day = DAY_MS;
+        let insert = |analytics: &Analytics, at: i64| {
+            analytics
+                .run(move |conn| {
+                    conn.execute(
+                        "INSERT INTO server_events VALUES ('srv_1', ?, 'agent_started', '{}', ?)",
+                        [at, at],
+                    )
+                    .map(|_| ())
+                })
+                .unwrap();
+        };
+
+        let source = open(&dir.join("source"));
+        insert(&source, day + 5);
+        insert(&source, 3 * day + 5);
+
+        let store = Arc::new(InMemory::new());
+        let archive = Archive::new(store.clone(), "prod", dir.join("work"));
+        archive.export_tables(&source).await.unwrap();
+
+        let events: Vec<String> = list(&store)
+            .await
+            .into_iter()
+            .filter(|path| path.contains("server_events"))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                format!(
+                    "prod/tables/v1/server_events/dt=1970-01-02/{}-{}.parquet",
+                    day + 4,
+                    2 * day - 1
+                ),
+                format!(
+                    "prod/tables/v1/server_events/dt=1970-01-04/{}-{}.parquet",
+                    2 * day - 1,
+                    4 * day - 1
+                ),
+            ]
+        );
+
+        let behind = open(&dir.join("behind"));
+        insert(&behind, day + 5);
+        behind
+            .run(|conn| write_table_watermark(conn, TABLES[2], 2 * day - 1))
+            .unwrap();
+        insert(&behind, 5 * day);
+
+        let restored = archive.restore_tables(&behind).await.unwrap();
+        assert_eq!(restored.files, 1 + 3);
+
+        let events: Vec<i64> = behind
+            .run(|conn| {
+                conn.prepare("SELECT occurred_at FROM server_events ORDER BY 1")?
+                    .query_map([], |row| row.get(0))?
+                    .collect()
+            })
+            .unwrap();
+        assert_eq!(events, [day + 5, 3 * day + 5, 5 * day]);
+
+        let watermarks = behind.read(read_table_watermarks).await.unwrap();
+        assert_eq!(watermarks.get("server_events"), Some(&(4 * day - 1)));
 
         std::fs::remove_dir_all(dir).ok();
     }

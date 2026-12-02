@@ -21,7 +21,6 @@ use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::analytics::archive::IS_ARCHIVED;
 use crate::analytics::archive::tables::{Subject, record_deletion};
-use crate::analytics::cron_runs::delete_cron;
 use crate::analytics::log_lines::{
     LogRow, OTLP_SERVER_ID, append_logs, append_volume, to_log_rows,
 };
@@ -40,7 +39,6 @@ use crate::analytics::server_states::{
     DiskRow, StateRow, append_disks, append_states, to_disk_rows,
 };
 use crate::analytics::spans::{ExceptionRow, SpanRow, append_spans};
-use crate::analytics::uptime_results::delete_check;
 use crate::config::Config;
 use crate::error::{Error, ErrorName, Result};
 
@@ -538,7 +536,7 @@ impl Analytics {
                 &server_id,
                 Utc::now().timestamp_millis(),
             )?;
-            delete_server(conn, &server_id)
+            delete_subject_rows(conn, Subject::Server, &server_id)
         })
         .await
     }
@@ -549,30 +547,49 @@ pub fn delete_subject_rows(
     subject: Subject,
     subject_id: &str,
 ) -> duckdb::Result<()> {
-    match subject {
-        Subject::Server => delete_server(conn, subject_id),
-        Subject::Check => delete_check(conn, subject_id),
-        Subject::Cron => delete_cron(conn, subject_id),
+    for sql in to_delete_statements(subject, "?") {
+        conn.execute(&sql, [subject_id])?;
     }
-}
-
-fn delete_server(conn: &Connection, server_id: &str) -> duckdb::Result<()> {
-    conn.execute("DELETE FROM server_states WHERE server_id = ?", [server_id])?;
-    conn.execute("DELETE FROM disk_states WHERE server_id = ?", [server_id])?;
-    conn.execute("DELETE FROM server_events WHERE server_id = ?", [server_id])?;
-    conn.execute(
-        "UPDATE log_lines SET server_id = ? WHERE server_id = ? AND stream = 'otlp'",
-        [OTLP_SERVER_ID, server_id],
-    )?;
-    conn.execute("DELETE FROM log_lines WHERE server_id = ?", [server_id])?;
-    conn.execute("DELETE FROM access_sources WHERE server_id = ?", [server_id])?;
-    conn.execute("UPDATE spans SET server_id = NULL WHERE server_id = ?", [server_id])?;
-    conn.execute(
-        "UPDATE metric_series SET server_id = NULL WHERE server_id = ?",
-        [server_id],
-    )?;
 
     Ok(())
+}
+
+pub fn delete_recorded_subjects(conn: &Connection) -> duckdb::Result<()> {
+    for subject in [Subject::Server, Subject::Check, Subject::Cron] {
+        let ids = format!(
+            "SELECT subject_id FROM deleted_subjects WHERE kind = '{}'",
+            subject.as_str()
+        );
+        for sql in to_delete_statements(subject, &ids) {
+            conn.execute(&sql, [])?;
+        }
+    }
+
+    Ok(())
+}
+
+fn to_delete_statements(subject: Subject, ids: &str) -> Vec<String> {
+    match subject {
+        Subject::Server => vec![
+            format!("DELETE FROM server_states WHERE server_id IN ({ids})"),
+            format!("DELETE FROM disk_states WHERE server_id IN ({ids})"),
+            format!("DELETE FROM server_events WHERE server_id IN ({ids})"),
+            format!(
+                "UPDATE log_lines SET server_id = '{OTLP_SERVER_ID}' \
+                 WHERE server_id IN ({ids}) AND stream = 'otlp'"
+            ),
+            format!("DELETE FROM log_lines WHERE server_id IN ({ids})"),
+            format!("DELETE FROM access_sources WHERE server_id IN ({ids})"),
+            format!("UPDATE spans SET server_id = NULL WHERE server_id IN ({ids})"),
+            format!(
+                "UPDATE metric_series SET server_id = NULL WHERE server_id IN ({ids})"
+            ),
+        ],
+        Subject::Check => {
+            vec![format!("DELETE FROM uptime_results WHERE check_id IN ({ids})")]
+        }
+        Subject::Cron => vec![format!("DELETE FROM cron_runs WHERE cron_id IN ({ids})")],
+    }
 }
 
 pub fn spawn_analytics_tasks(

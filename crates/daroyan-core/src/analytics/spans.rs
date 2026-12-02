@@ -300,6 +300,7 @@ pub fn append_spans(
     if spans.is_empty() && exceptions.is_empty() {
         return Ok(());
     }
+    let ingested_at = Utc::now().timestamp_millis();
     let mut appender = conn.appender("spans")?;
     for row in spans {
         appender.append_row(params![
@@ -321,11 +322,11 @@ pub fn append_spans(
             row.events,
             row.received_at,
             row.server_id.as_deref(),
+            ingested_at,
         ])?;
     }
     appender.flush()?;
 
-    let ingested_at = Utc::now().timestamp_millis();
     let mut appender = conn.appender("span_exceptions")?;
     for row in exceptions {
         appender.append_row(params![

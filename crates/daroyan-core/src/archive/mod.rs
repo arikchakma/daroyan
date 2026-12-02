@@ -3,6 +3,7 @@ mod search;
 mod tables;
 mod upkeep;
 
+use std::ops::AddAssign;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -59,6 +60,14 @@ pub struct Export {
     pub files: usize,
     pub rows: i64,
     pub bytes: u64,
+}
+
+impl AddAssign for Export {
+    fn add_assign(&mut self, other: Self) {
+        self.files += other.files;
+        self.rows += other.rows;
+        self.bytes += other.bytes;
+    }
 }
 
 impl TryFrom<&ArchiveConfig> for Archive {

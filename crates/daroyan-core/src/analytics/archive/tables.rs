@@ -1,17 +1,17 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use duckdb::{Connection, params};
 
-use crate::analytics::Purge;
 use crate::analytics::archive::{PARQUET_OPTIONS, quote_literal};
+use crate::analytics::{Purge, delete_recorded_subjects};
 
 const WATERMARK_PREFIX: &str = "table_watermark:";
+const NEWEST: i64 = i64::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableKind {
-    Rows { ingested: &'static str },
+    Rows,
     Snapshot,
 }
 
@@ -33,13 +33,12 @@ pub struct Table {
 }
 
 impl Table {
-    const fn rows(name: &'static str, ingested: &'static str, kept: Kept) -> Self {
-        Self {
-            name,
-            kind: TableKind::Rows { ingested },
-            key: None,
-            kept,
-        }
+    const fn rows(name: &'static str, kept: Kept) -> Self {
+        Self { name, kind: TableKind::Rows, key: None, kept }
+    }
+
+    const fn keyed_rows(name: &'static str, key: &'static str, kept: Kept) -> Self {
+        Self { key: Some(key), ..Self::rows(name, kept) }
     }
 
     const fn snapshot(name: &'static str, key: &'static str, kept: Kept) -> Self {
@@ -71,20 +70,17 @@ impl Table {
 }
 
 pub const TABLES: [Table; 13] = [
-    Table::rows("server_states", "ingested_at", Kept::Days),
-    Table::rows("disk_states", "ingested_at", Kept::Days),
-    Table::rows("server_events", "ingested_at", Kept::Days),
-    Table::rows("spans", "received_at", Kept::Days),
-    Table::rows("span_exceptions", "ingested_at", Kept::Days),
-    Table::rows("uptime_results", "ingested_at", Kept::Uptime),
-    Table::rows("cron_runs", "ingested_at", Kept::Uptime),
-    Table::rows("metric_points", "ingested_at", Kept::Points),
-    Table {
-        key: Some("series_id, hour"),
-        ..Table::rows("metric_rollups", "ingested_at", Kept::Rollups)
-    },
+    Table::rows("server_states", Kept::Days),
+    Table::rows("disk_states", Kept::Days),
+    Table::rows("server_events", Kept::Days),
+    Table::rows("spans", Kept::Days),
+    Table::rows("span_exceptions", Kept::Days),
+    Table::rows("uptime_results", Kept::Uptime),
+    Table::rows("cron_runs", Kept::Uptime),
+    Table::rows("metric_points", Kept::Points),
+    Table::keyed_rows("metric_rollups", "series_id, hour", Kept::Rollups),
+    Table::keyed_rows("log_volume", "minute, server_id, service, severity", Kept::Volume),
     Table::snapshot("metric_series", "series_id", Kept::Rollups),
-    Table::snapshot("log_volume", "minute, server_id, service, severity", Kept::Volume),
     Table::snapshot("access_sources", "server_id, ip", Kept::Days),
     Table::snapshot("deleted_subjects", "kind, subject_id", Kept::Rollups),
 ];
@@ -106,23 +102,11 @@ impl Subject {
     }
 }
 
-impl FromStr for Subject {
-    type Err = String;
-
-    fn from_str(kind: &str) -> Result<Self, Self::Err> {
-        match kind {
-            "server" => Ok(Self::Server),
-            "check" => Ok(Self::Check),
-            "cron" => Ok(Self::Cron),
-            _ => Err(format!("unknown deleted subject: {kind}")),
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct TableFiles {
     pub table: Table,
     pub files: Vec<PathBuf>,
+    pub after: Option<i64>,
     pub until: Option<i64>,
 }
 
@@ -140,24 +124,6 @@ pub fn record_deletion(
     Ok(())
 }
 
-pub fn list_deletions(conn: &Connection) -> duckdb::Result<Vec<(Subject, String)>> {
-    let mut statement = conn
-        .prepare("SELECT kind, subject_id FROM deleted_subjects ORDER BY deleted_at")?;
-    let rows = statement
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
-
-    let mut deletions = Vec::new();
-    for row in rows {
-        let (kind, subject_id) = row?;
-        match kind.parse() {
-            Ok(subject) => deletions.push((subject, subject_id)),
-            Err(error) => tracing::warn!(%error, "skip a deleted subject"),
-        }
-    }
-
-    Ok(deletions)
-}
-
 pub fn read_table_watermarks(conn: &Connection) -> duckdb::Result<HashMap<String, i64>> {
     let mut statement = conn.prepare(
         "SELECT substr(name, length(?) + 1), value FROM archive_state WHERE starts_with(name, ?)",
@@ -167,6 +133,22 @@ pub fn read_table_watermarks(conn: &Connection) -> duckdb::Result<HashMap<String
     })?;
 
     rows.collect()
+}
+
+pub fn first_ingested(
+    conn: &Connection,
+    table: Table,
+    after: Option<i64>,
+    until: i64,
+) -> duckdb::Result<Option<i64>> {
+    conn.query_row(
+        &format!(
+            "SELECT min(ingested_at) FROM {} WHERE ingested_at > ? AND ingested_at <= ?",
+            table.name
+        ),
+        params![after.unwrap_or(i64::MIN), until],
+        |row| row.get(0),
+    )
 }
 
 pub fn write_table_watermark(
@@ -190,8 +172,8 @@ pub fn stage_table(
     local: &Path,
 ) -> duckdb::Result<usize> {
     let filter = match table.kind {
-        TableKind::Rows { ingested } => {
-            format!(" WHERE {ingested} > {from} AND {ingested} <= {until}")
+        TableKind::Rows => {
+            format!(" WHERE ingested_at > {from} AND ingested_at <= {until}")
         }
         TableKind::Snapshot => String::new(),
     };
@@ -223,14 +205,10 @@ pub fn merge_files(
     Ok(())
 }
 
-pub fn restore_tables(
-    conn: &Connection,
-    restored: &[TableFiles],
-    apply_deletion: impl Fn(&Connection, Subject, &str) -> duckdb::Result<()>,
-) -> duckdb::Result<()> {
+pub fn restore_tables(conn: &Connection, restored: &[TableFiles]) -> duckdb::Result<()> {
     conn.execute_batch("BEGIN TRANSACTION")?;
 
-    let loaded = load_tables(conn, restored, apply_deletion);
+    let loaded = load_tables(conn, restored);
     if let Err(error) = loaded {
         conn.execute_batch("ROLLBACK").ok();
         return Err(error);
@@ -239,41 +217,43 @@ pub fn restore_tables(
     conn.execute_batch("COMMIT")
 }
 
-fn load_tables(
-    conn: &Connection,
-    restored: &[TableFiles],
-    apply_deletion: impl Fn(&Connection, Subject, &str) -> duckdb::Result<()>,
-) -> duckdb::Result<()> {
-    for TableFiles { table, files, until } in restored {
+fn load_tables(conn: &Connection, restored: &[TableFiles]) -> duckdb::Result<()> {
+    for TableFiles { table, files, after, until } in restored {
         if !files.is_empty() {
-            conn.execute(&to_restore_sql(*table, files), [])?;
+            conn.execute(&to_restore_sql(*table, files, *after), [])?;
         }
+
         if let Some(until) = until {
             write_table_watermark(conn, *table, *until)?;
         }
     }
 
-    for (subject, subject_id) in list_deletions(conn)? {
-        apply_deletion(conn, subject, &subject_id)?;
-    }
-
-    Ok(())
+    delete_recorded_subjects(conn)
 }
 
-fn to_restore_sql(table: Table, files: &[PathBuf]) -> String {
+fn to_restore_sql(table: Table, files: &[PathBuf], after: Option<i64>) -> String {
     let name = table.name;
     let source = to_parquet_source(files);
+    let newer = |column: &str| {
+        after.map_or_else(|| "true".to_string(), |after| format!("{column} > {after}"))
+    };
 
     match (table.kind, table.key) {
-        (TableKind::Rows { ingested }, Some(key)) => format!(
-            "INSERT INTO {name} BY NAME SELECT * FROM {source} \
+        (TableKind::Rows, Some(key)) => format!(
+            "INSERT INTO {name} BY NAME SELECT archived.* FROM {source} AS archived \
              ANTI JOIN {name} USING ({key}) \
-             QUALIFY row_number() OVER (PARTITION BY {key} ORDER BY {ingested} DESC) = 1"
+             WHERE {} \
+             QUALIFY row_number() OVER (PARTITION BY {key} ORDER BY archived.ingested_at DESC) = 1",
+            newer("archived.ingested_at")
         ),
-        (TableKind::Rows { ingested }, None) => format!(
-            "INSERT INTO {name} BY NAME SELECT * FROM {source} \
-             WHERE {ingested} < (SELECT coalesce(min({ingested}), 9223372036854775807) FROM {name})"
-        ),
+        (TableKind::Rows, None) => {
+            let newer = newer("ingested_at");
+            format!(
+                "INSERT INTO {name} BY NAME SELECT * FROM {source} \
+                 WHERE {newer} AND ingested_at < \
+                 (SELECT coalesce(min(ingested_at), {NEWEST}) FROM {name} WHERE {newer})"
+            )
+        }
         (TableKind::Snapshot, Some(key)) => format!(
             "INSERT INTO {name} BY NAME SELECT * FROM {source} ANTI JOIN {name} USING ({key})"
         ),
@@ -372,6 +352,7 @@ mod tests {
             restored.push(TableFiles {
                 table,
                 files: vec![local],
+                after: None,
                 until: (!table.is_snapshot()).then_some(100),
             });
         }
@@ -382,12 +363,7 @@ mod tests {
                 "INSERT INTO server_events VALUES ('srv_1', 50, 'agent_started', '{}', 15);",
             )
             .unwrap();
-        restore_tables(&target, &restored, |conn, subject, subject_id| {
-            assert_eq!(subject, Subject::Server);
-            conn.execute("DELETE FROM server_events WHERE server_id = ?", [subject_id])
-                .map(|_| ())
-        })
-        .unwrap();
+        restore_tables(&target, &restored).unwrap();
 
         assert_eq!(
             count(&target, "SELECT count(*) FROM server_events"),
@@ -401,6 +377,49 @@ mod tests {
             Some(&100)
         );
         assert!(!read_table_watermarks(&target).unwrap().contains_key("access_sources"));
+
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn restores_only_rows_after_the_local_watermark() {
+        let dir = scratch("behind");
+        let source = open();
+        source
+            .execute_batch(
+                "INSERT INTO server_events VALUES ('srv_1', 5, 'agent_started', '{}', 10), \
+                                                  ('srv_1', 6, 'agent_started', '{}', 20), \
+                                                  ('srv_1', 7, 'agent_started', '{}', 30);",
+            )
+            .unwrap();
+
+        let table = table("server_events");
+        let local = dir.join("events.parquet");
+        stage_table(&source, table, 0, 30, &local).unwrap();
+
+        let target = open();
+        target
+            .execute_batch(
+                "INSERT INTO server_events VALUES ('srv_1', 5, 'agent_started', '{}', 10), \
+                                                  ('srv_1', 8, 'agent_started', '{}', 40);",
+            )
+            .unwrap();
+        let restored = [TableFiles {
+            table,
+            files: vec![local],
+            after: Some(10),
+            until: Some(30),
+        }];
+        restore_tables(&target, &restored).unwrap();
+
+        assert_eq!(
+            count(&target, "SELECT sum(occurred_at) FROM server_events"),
+            5 + 6 + 7 + 8
+        );
+        assert_eq!(
+            read_table_watermarks(&target).unwrap().get("server_events"),
+            Some(&30)
+        );
 
         fs::remove_dir_all(dir).ok();
     }

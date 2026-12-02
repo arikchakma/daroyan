@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
-use duckdb::{Connection, params};
+use duckdb::params;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::analytics::Analytics;
 use crate::analytics::archive::tables::{Subject, record_deletion};
 use crate::analytics::uptime_results::{DayBar, fill_days, to_day_start};
+use crate::analytics::{Analytics, delete_subject_rows};
 use crate::error::Result;
 
 pub const DAY_MS: i64 = 86_400_000;
@@ -217,15 +217,9 @@ pub async fn delete_cron_runs(analytics: &Analytics, cron_id: String) -> Result<
                 &cron_id,
                 Utc::now().timestamp_millis(),
             )?;
-            delete_cron(conn, &cron_id)
+            delete_subject_rows(conn, Subject::Cron, &cron_id)
         })
         .await
-}
-
-pub fn delete_cron(conn: &Connection, cron_id: &str) -> duckdb::Result<()> {
-    conn.execute("DELETE FROM cron_runs WHERE cron_id = ?", [cron_id])?;
-
-    Ok(())
 }
 
 pub async fn summarize_cron_days(

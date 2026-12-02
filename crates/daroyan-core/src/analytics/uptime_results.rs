@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
-use duckdb::{Connection, OptionalExt, params};
+use duckdb::{OptionalExt, params};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::analytics::Analytics;
 use crate::analytics::archive::tables::{Subject, record_deletion};
+use crate::analytics::{Analytics, delete_subject_rows};
 use crate::error::Result;
 use crate::uptime::probe::Probe;
 
@@ -399,15 +399,9 @@ pub async fn delete_check_results(analytics: &Analytics, check_id: String) -> Re
                 &check_id,
                 Utc::now().timestamp_millis(),
             )?;
-            delete_check(conn, &check_id)
+            delete_subject_rows(conn, Subject::Check, &check_id)
         })
         .await
-}
-
-pub fn delete_check(conn: &Connection, check_id: &str) -> duckdb::Result<()> {
-    conn.execute("DELETE FROM uptime_results WHERE check_id = ?", [check_id])?;
-
-    Ok(())
 }
 
 pub async fn aggregate_check_metric(

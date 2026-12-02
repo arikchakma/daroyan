@@ -338,10 +338,11 @@ and deleted servers, checks and crons. So you do not need a separate DuckDB
 backup.
 
 Every hour, for each table, the API writes the rows that came in since the last
-export to one Parquet file and uploads it to
+export to Parquet files, one file for each day, and uploads them to
 `<prefix>/tables/v1/<table>/dt=<date>/<from>-<until>.parquet`. `from` and
-`until` are the times the rows came in, in milliseconds. Small tables (metric
-series, log volume, access sources and deleted items) are copied in full to
+`until` are the times the rows came in, in milliseconds. The first export after
+an upgrade uploads all existing rows, one file for each day. Small tables
+(metric series, access sources and deleted items) are copied in full to
 `<prefix>/tables/v1/<table>/snapshot.parquet` instead.
 
 Once an hour, during upkeep, the API merges the files of each finished day into
@@ -356,8 +357,10 @@ and crons that were deleted. Logs come back from the log archive as usual. You
 lose at most the last hour of data, which was not exported yet. Rows that come
 in while the API restores are kept.
 
-The API restores only when its DuckDB file has never exported a table. It does
-not restore into a DuckDB file that is already in use.
+The API also restores when its DuckDB file is older than the bucket, for
+example after you bring back an old disk snapshot. It then loads only the rows
+that the DuckDB file does not have yet. When the DuckDB file is up to date with
+the bucket, the API does not restore.
 
 ---
 

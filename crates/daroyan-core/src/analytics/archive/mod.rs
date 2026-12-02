@@ -225,5 +225,5 @@ pub fn create_log_tables(conn: &Connection) -> duckdb::Result<()> {
         conn.execute_batch(sql)?;
     }
 
-    Ok(())
+    conn.execute_batch("ALTER TABLE log_volume ADD COLUMN ingested_at BIGINT")
 }
