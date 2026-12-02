@@ -36,7 +36,6 @@ start. Put TLS in front of it with a reverse proxy.
 | `PORT` | No | `8900` | Listen port. |
 | `DATABASE_URL` | No | `sqlite://data/daroyan.db?mode=rwc` | SQLite app database. Point it at your persistent volume. |
 | `DUCKDB_PATH` | No | `data/daroyan.duckdb` | DuckDB metrics/logs/traces store. Put it on the same volume. |
-| `DUCKDB_BACKUP_DIR` | No | – | If set, a DuckDB backup is written here every 6 hours and the newest 8 are kept. Use a different disk from `DUCKDB_PATH`. With `ARCHIVE_URL` set, each backup is also uploaded to the bucket, see [Data and backups](#8-data-and-backups). |
 | `DUCKDB_MAX_SIZE_GB` | No | – | The most data DuckDB keeps, in GB. When the data passes it, the API deletes the oldest logs and traces, even if they are newer than the retention days, but it keeps the newest hour. Leave it empty or `0` for no limit. |
 | `DUCKDB_MAX_MEMORY_MB` | No | `512` | The most memory DuckDB uses for queries, in MB. Raise it if the log archive export or long searches fail with `Out of Memory`. The archive merge uses up to 256 MB more, and the rest of the API about 300 MB, so leave room for both. |
 | `RETENTION_DAYS` | No | `30` | Days of server metrics and traces kept. |
@@ -89,7 +88,6 @@ services:
       ALLOWED_EMAILS: you@example.com
       DATABASE_URL: sqlite:///app/data/daroyan.db?mode=rwc
       DUCKDB_PATH: /app/data/daroyan.duckdb
-      DUCKDB_BACKUP_DIR: /app/data/backups
       CLIENT_IP_HEADER: x-forwarded-for
       TRUSTED_PROXIES: 127.0.0.1,::1
     volumes:
@@ -136,7 +134,6 @@ ALLOWED_EMAILS=you@example.com
 CLIENT_IP_HEADER=x-forwarded-for
 DATABASE_URL=sqlite:///var/lib/daroyan-api/daroyan.db?mode=rwc
 DUCKDB_PATH=/var/lib/daroyan-api/daroyan.duckdb
-DUCKDB_BACKUP_DIR=/var/lib/daroyan-api/backups
 EOF
 
 curl -fsSL https://raw.githubusercontent.com/arikchakma/daroyan/main/crates/daroyan-api/install-server.sh | \
@@ -149,7 +146,7 @@ built-in default from section 2. It installs to
 `/usr/local/bin/daroyan-api`, runs it as the `daroyan-api` user, keeps data in
 `/var/lib/daroyan-api`, and config in `/etc/daroyan.env`. An older install kept
 its data in `/var/lib/daroyan`, which the agent also uses. A rerun moves the
-API's database files and backups to `/var/lib/daroyan-api` and updates the paths
+API's database files to `/var/lib/daroyan-api` and updates the paths
 in `/etc/daroyan.env`. The agent's files stay where they are. Pin a release with `DAROYAN_VERSION=v0.0.1` (default:
 `latest`). Re-running upgrades the binary and **keeps** your existing
 `/etc/daroyan.env` (unless you pass `DAROYAN_ENV_FILE` again).
@@ -240,27 +237,14 @@ Everything lives under your data volume/dir:
 
 - `daroyan.db` — SQLite: users, servers, checks, incidents, settings.
 - `daroyan.duckdb` — DuckDB: metrics, logs, traces.
-- `backups/` — periodic DuckDB backups when `DUCKDB_BACKUP_DIR` is set.
 
 Back up the whole data directory. For the Docker setup, back up the mounted
 `./data` volume.
 
-The backup folder holds up to 8 full copies of the DuckDB file, so put
-`DUCKDB_BACKUP_DIR` on another disk.
-
-When `ARCHIVE_URL` is set, the API also uploads each backup to
-`<prefix>/backups/` in the bucket and keeps the newest 2 there. This gives you
-a copy that is not on the server. If `DUCKDB_BACKUP_DIR` is empty, the API
-still makes a backup every 6 hours, writes it to `ARCHIVE_CACHE_DIR`, uploads
-it and then deletes the local copy.
-
-The API copies DuckDB from a snapshot, so new metrics and logs are still
-written while the backup runs.
-
-To restore, stop the API, download the newest file from `<prefix>/backups/`,
-save it as the file in `DUCKDB_PATH` and start the API. The log archive file
-list is matched to the bucket at startup, so files exported after the backup
-are found again.
+The DuckDB file is not copied anywhere on its own. Set `ARCHIVE_URL` and the
+API keeps a copy of every DuckDB table in the bucket, see
+[Table archive](#table-archive). Without it, back up the data directory
+yourself.
 
 A `daroyan.duckdb` file made by 0.0.29 or older is not compressed. To get a
 compressed file, stop the API, delete `daroyan.duckdb` and `daroyan.duckdb.wal`,
@@ -344,6 +328,36 @@ SELECT logged_at, service, message, "a.http.status"
 FROM read_parquet('daroyan-logs/logs/v1/tenant=default/dt=2026-11-18/*/*.parquet')
 ORDER BY logged_at DESC;
 ```
+
+### Table archive
+
+With `ARCHIVE_URL` set, the API also copies the other DuckDB tables to the
+bucket: server states, disks, events, traces, exceptions, uptime results, cron
+runs, metric points, metric rollups, metric series, log volume, access sources
+and deleted servers, checks and crons. So you do not need a separate DuckDB
+backup.
+
+Every hour, for each table, the API writes the rows that came in since the last
+export to one Parquet file and uploads it to
+`<prefix>/tables/v1/<table>/dt=<date>/<from>-<until>.parquet`. `from` and
+`until` are the times the rows came in, in milliseconds. Small tables (metric
+series, log volume, access sources and deleted items) are copied in full to
+`<prefix>/tables/v1/<table>/snapshot.parquet` instead.
+
+Once an hour, during upkeep, the API merges the files of each finished day into
+one file. It also deletes files whose rows are all older than the table's
+retention: `RETENTION_DAYS` for most tables, 90 days for uptime results and
+cron runs, and the metric retention settings for metrics.
+
+If the DuckDB file is lost, start the API with an empty data directory and the
+same `ARCHIVE_URL`. Before its first table export, the API downloads the table
+files and loads them into DuckDB. It then removes the rows of servers, checks
+and crons that were deleted. Logs come back from the log archive as usual. You
+lose at most the last hour of data, which was not exported yet. Rows that come
+in while the API restores are kept.
+
+The API restores only when its DuckDB file has never exported a table. It does
+not restore into a DuckDB file that is already in use.
 
 ---
 

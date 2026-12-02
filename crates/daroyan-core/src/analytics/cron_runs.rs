@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
-use duckdb::params;
+use chrono::Utc;
+use duckdb::{Connection, params};
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::analytics::Analytics;
+use crate::analytics::archive::tables::{Subject, record_deletion};
 use crate::analytics::uptime_results::{DayBar, fill_days, to_day_start};
 use crate::error::Result;
 
@@ -60,6 +62,7 @@ pub async fn append_runs(
 ) -> Result<()> {
     analytics
         .write(move |conn| {
+            let ingested_at = Utc::now().timestamp_millis();
             let mut appender = conn.appender("cron_runs")?;
             for run in runs {
                 appender.append_row(params![
@@ -71,6 +74,7 @@ pub async fn append_runs(
                     run.exit_code,
                     run.duration_ms,
                     run.output,
+                    ingested_at,
                 ])?;
             }
             appender.flush()
@@ -207,10 +211,21 @@ pub async fn list_recent_runs(
 pub async fn delete_cron_runs(analytics: &Analytics, cron_id: String) -> Result<()> {
     analytics
         .write(move |conn| {
-            conn.execute("DELETE FROM cron_runs WHERE cron_id = ?", [cron_id])
-                .map(|_| ())
+            record_deletion(
+                conn,
+                Subject::Cron,
+                &cron_id,
+                Utc::now().timestamp_millis(),
+            )?;
+            delete_cron(conn, &cron_id)
         })
         .await
+}
+
+pub fn delete_cron(conn: &Connection, cron_id: &str) -> duckdb::Result<()> {
+    conn.execute("DELETE FROM cron_runs WHERE cron_id = ?", [cron_id])?;
+
+    Ok(())
 }
 
 pub async fn summarize_cron_days(

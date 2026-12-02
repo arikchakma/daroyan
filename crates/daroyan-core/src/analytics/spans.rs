@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use chrono::Utc;
 use duckdb::types::Value as SqlValue;
 use duckdb::{Connection, OptionalExt, params, params_from_iter};
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
@@ -323,6 +324,8 @@ pub fn append_spans(
         ])?;
     }
     appender.flush()?;
+
+    let ingested_at = Utc::now().timestamp_millis();
     let mut appender = conn.appender("span_exceptions")?;
     for row in exceptions {
         appender.append_row(params![
@@ -334,6 +337,7 @@ pub fn append_spans(
             row.message,
             row.stacktrace,
             row.occurred_at,
+            ingested_at,
         ])?;
     }
     appender.flush()

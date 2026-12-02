@@ -10,19 +10,18 @@ pub mod spans;
 pub mod uptime_results;
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use daroyan_protocol::log::LogBatch;
 use daroyan_protocol::report::Report;
 use duckdb::Connection;
 use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::analytics::archive::IS_ARCHIVED;
+use crate::analytics::archive::tables::{Subject, record_deletion};
+use crate::analytics::cron_runs::delete_cron;
 use crate::analytics::log_lines::{
     LogRow, OTLP_SERVER_ID, append_logs, append_volume, to_log_rows,
 };
@@ -41,6 +40,7 @@ use crate::analytics::server_states::{
     DiskRow, StateRow, append_disks, append_states, to_disk_rows,
 };
 use crate::analytics::spans::{ExceptionRow, SpanRow, append_spans};
+use crate::analytics::uptime_results::delete_check;
 use crate::config::Config;
 use crate::error::{Error, ErrorName, Result};
 
@@ -51,7 +51,6 @@ const UPTIME_RETENTION_DAYS: i64 = 90;
 const MAX_PENDING_ROWS: usize = 200_000;
 const MAX_SERVER_ROWS: usize = MAX_PENDING_ROWS / 10;
 const MAX_REPORT_EVENTS: usize = 1_000;
-const KEPT_BACKUPS: usize = 8;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const SLOW_READ: Duration = Duration::from_millis(200);
 const TRIM_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -65,14 +64,6 @@ pub struct Analytics {
     pending: Arc<Mutex<Pending>>,
     metric_series: Arc<Mutex<SeriesCache>>,
     late_metric_hours: Arc<Mutex<BTreeSet<i64>>>,
-    last_backup: Arc<Mutex<Option<Backup>>>,
-}
-
-#[derive(Clone, Debug)]
-pub struct Backup {
-    pub name: String,
-    pub size_bytes: u64,
-    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +104,7 @@ pub struct Purge {
     pub volume_cutoff_ms: i64,
     pub point_cutoff_ms: i64,
     pub rollup_cutoff_ms: i64,
+    pub uptime_cutoff_ms: i64,
     pub keep_unarchived: bool,
 }
 
@@ -129,6 +121,7 @@ impl Purge {
             ),
             point_cutoff_ms: before(retention.metric_days),
             rollup_cutoff_ms: before(retention.metric_rollup_days),
+            uptime_cutoff_ms: now_ms - UPTIME_RETENTION_DAYS * DAY_MS,
             keep_unarchived: retention.archive_days.is_some(),
         }
     }
@@ -166,14 +159,13 @@ impl TryFrom<Connection> for Analytics {
             pending: Arc::default(),
             metric_series: Arc::default(),
             late_metric_hours: Arc::default(),
-            last_backup: Arc::default(),
         })
     }
 }
 
 impl Analytics {
     #[cfg(test)]
-    pub fn open(path: &Path) -> duckdb::Result<Self> {
+    pub fn open(path: &std::path::Path) -> duckdb::Result<Self> {
         Self::try_from(Connection::open(path)?)
     }
 
@@ -410,6 +402,7 @@ impl Analytics {
             volume_cutoff_ms,
             point_cutoff_ms,
             rollup_cutoff_ms,
+            uptime_cutoff_ms,
             keep_unarchived,
         } = purge;
         lock(&self.metric_series).forget_idle(now_ms);
@@ -455,12 +448,15 @@ impl Analytics {
             )?;
             conn.execute(
                 "DELETE FROM uptime_results WHERE checked_at < ?",
-                [Utc::now().timestamp_millis() - UPTIME_RETENTION_DAYS * 86_400_000],
+                [uptime_cutoff_ms],
             )?;
             conn.execute(
                 "DELETE FROM cron_runs WHERE finished_at < ?",
-                [Utc::now().timestamp_millis() - UPTIME_RETENTION_DAYS * 86_400_000],
+                [uptime_cutoff_ms],
             )?;
+
+            let oldest = cutoff_ms.min(rollup_cutoff_ms).min(uptime_cutoff_ms);
+            conn.execute("DELETE FROM deleted_subjects WHERE deleted_at < ?", [oldest])?;
             Ok(())
         })
         .await
@@ -534,60 +530,49 @@ impl Analytics {
         .await
     }
 
-    pub fn read_last_backup(&self) -> Option<Backup> {
-        lock(&self.last_backup).clone()
-    }
-
-    pub async fn back_up(&self, dir: PathBuf) -> Result<Backup> {
-        fs::create_dir_all(&dir).context("create the backup folder")?;
-        let name = format!("daroyan-{}.duckdb", Utc::now().format("%Y-%m-%dT%H%M%S"));
-        let path = dir.join(&name);
-        let partial = dir.join(format!("{name}.partial"));
-        let target = partial.to_string_lossy().replace('\'', "''");
-        self.read(move |conn| {
-            let source: String =
-                conn.query_row("SELECT current_database()", [], |row| row.get(0))?;
-            let source = source.replace('"', "\"\"");
-            let version = read_storage_version(conn)?;
-            conn.execute_batch(&format!(
-                "ATTACH '{target}' AS backup (STORAGE_VERSION '{version}'); COPY FROM DATABASE \"{source}\" TO backup; DETACH backup;"
-            ))
-        })
-        .await?;
-        fs::rename(&partial, &path).context("finish the backup file")?;
-        prune_backups(&dir);
-        let backup = Backup {
-            name,
-            size_bytes: fs::metadata(&path).context("read the backup size")?.len(),
-            created_at: Utc::now(),
-        };
-        *lock(&self.last_backup) = Some(backup.clone());
-        Ok(backup)
-    }
-
     pub async fn delete_server_rows(&self, server_id: String) -> Result<()> {
         self.write(move |conn| {
-            conn.execute("DELETE FROM server_states WHERE server_id = ?", [&server_id])?;
-            conn.execute("DELETE FROM disk_states WHERE server_id = ?", [&server_id])?;
-            conn.execute("DELETE FROM server_events WHERE server_id = ?", [&server_id])?;
-            conn.execute(
-                "UPDATE log_lines SET server_id = ? WHERE server_id = ? AND stream = 'otlp'",
-                [OTLP_SERVER_ID, &server_id],
+            record_deletion(
+                conn,
+                Subject::Server,
+                &server_id,
+                Utc::now().timestamp_millis(),
             )?;
-            conn.execute("DELETE FROM log_lines WHERE server_id = ?", [&server_id])?;
-            conn.execute("DELETE FROM access_sources WHERE server_id = ?", [&server_id])?;
-            conn.execute(
-                "UPDATE spans SET server_id = NULL WHERE server_id = ?",
-                [&server_id],
-            )?;
-            conn.execute(
-                "UPDATE metric_series SET server_id = NULL WHERE server_id = ?",
-                [&server_id],
-            )?;
-            Ok(())
+            delete_server(conn, &server_id)
         })
         .await
     }
+}
+
+pub fn delete_subject_rows(
+    conn: &Connection,
+    subject: Subject,
+    subject_id: &str,
+) -> duckdb::Result<()> {
+    match subject {
+        Subject::Server => delete_server(conn, subject_id),
+        Subject::Check => delete_check(conn, subject_id),
+        Subject::Cron => delete_cron(conn, subject_id),
+    }
+}
+
+fn delete_server(conn: &Connection, server_id: &str) -> duckdb::Result<()> {
+    conn.execute("DELETE FROM server_states WHERE server_id = ?", [server_id])?;
+    conn.execute("DELETE FROM disk_states WHERE server_id = ?", [server_id])?;
+    conn.execute("DELETE FROM server_events WHERE server_id = ?", [server_id])?;
+    conn.execute(
+        "UPDATE log_lines SET server_id = ? WHERE server_id = ? AND stream = 'otlp'",
+        [OTLP_SERVER_ID, server_id],
+    )?;
+    conn.execute("DELETE FROM log_lines WHERE server_id = ?", [server_id])?;
+    conn.execute("DELETE FROM access_sources WHERE server_id = ?", [server_id])?;
+    conn.execute("UPDATE spans SET server_id = NULL WHERE server_id = ?", [server_id])?;
+    conn.execute(
+        "UPDATE metric_series SET server_id = NULL WHERE server_id = ?",
+        [server_id],
+    )?;
+
+    Ok(())
 }
 
 pub fn spawn_analytics_tasks(
@@ -651,36 +636,6 @@ fn read_used_bytes(conn: &Connection) -> duckdb::Result<u64> {
         [],
         |row| row.get(0),
     )
-}
-
-fn read_storage_version(conn: &Connection) -> duckdb::Result<String> {
-    let version: String = conn.query_row(
-        "SELECT tags['storage_version'] FROM duckdb_databases() \
-         WHERE database_name = current_database()",
-        [],
-        |row| row.get(0),
-    )?;
-
-    Ok(version.trim_end_matches('+').to_string())
-}
-
-fn prune_backups(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
-    let mut backups: Vec<PathBuf> = entries
-        .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|path| {
-            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
-                name.starts_with("daroyan-") && name.ends_with(".duckdb")
-            })
-        })
-        .collect();
-    backups.sort_unstable();
-    let excess = backups.len().saturating_sub(KEPT_BACKUPS);
-    for path in &backups[..excess] {
-        if let Err(error) = fs::remove_file(path) {
-            tracing::warn!(path = %path.display(), %error, "delete an old backup");
-        }
-    }
 }
 
 pub fn clamp_future_ms(at_ms: i64, now_ms: i64) -> i64 {
@@ -944,6 +899,7 @@ mod tests {
                      CREATE TABLE span_exceptions (occurred_at BIGINT); \
                      CREATE TABLE uptime_results (checked_at BIGINT); \
                      CREATE TABLE cron_runs (finished_at BIGINT); \
+                     CREATE TABLE deleted_subjects (deleted_at BIGINT); \
                      CREATE TABLE log_lines (logged_at BIGINT, ingested_at BIGINT); \
                      CREATE TABLE log_volume (minute BIGINT); \
                      CREATE TABLE archive_state (name VARCHAR PRIMARY KEY, value BIGINT NOT NULL); \
@@ -969,6 +925,7 @@ mod tests {
             volume_cutoff_ms: 0,
             point_cutoff_ms: 0,
             rollup_cutoff_ms: 0,
+            uptime_cutoff_ms: 0,
             keep_unarchived: true,
         };
         analytics.purge(purge).await.unwrap();
@@ -999,6 +956,7 @@ mod tests {
                      CREATE TABLE span_exceptions (occurred_at BIGINT); \
                      CREATE TABLE uptime_results (checked_at BIGINT); \
                      CREATE TABLE cron_runs (finished_at BIGINT); \
+                     CREATE TABLE deleted_subjects (deleted_at BIGINT); \
                      CREATE TABLE log_lines (logged_at BIGINT); \
                      CREATE TABLE log_volume (minute BIGINT); \
                      INSERT INTO server_states VALUES (1), (500);",
@@ -1013,6 +971,7 @@ mod tests {
             volume_cutoff_ms: 0,
             point_cutoff_ms: 0,
             rollup_cutoff_ms: 0,
+            uptime_cutoff_ms: 0,
             keep_unarchived: false,
         };
         analytics.purge(purge).await.unwrap();
@@ -1033,7 +992,11 @@ mod tests {
             .run(|conn| {
                 conn.execute_batch(include_str!(
                     "../../../daroyan-migration/duckdb/0015_metrics.sql"
-                ))
+                ))?;
+                conn.execute_batch(
+                    "ALTER TABLE metric_points ADD COLUMN ingested_at BIGINT; \
+                     ALTER TABLE metric_rollups ADD COLUMN ingested_at BIGINT;",
+                )
             })
             .unwrap();
         let sample = || MetricSample {
@@ -1091,27 +1054,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn backs_up_to_a_readable_file() {
-        let dir =
-            std::env::temp_dir().join(format!("daroyan-backup-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let analytics = Analytics::open(&dir.join("live.duckdb")).unwrap();
-        analytics
-            .run(|conn| conn.execute_batch("CREATE TABLE samples (value INTEGER); INSERT INTO samples VALUES (1), (2);"))
-            .unwrap();
-        let backup = analytics.back_up(dir.join("backups")).await.unwrap();
-        let path = dir.join("backups").join(&backup.name);
-        let copy = Connection::open(&path).unwrap();
-        let count: i64 = copy
-            .query_row("SELECT count(*) FROM samples", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(count, 2);
-        assert!(!path.with_extension("duckdb.partial").exists());
-        assert_eq!(analytics.read_last_backup().unwrap().name, backup.name);
-        std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[tokio::test]
     async fn keeps_metric_points_when_their_rollup_fails() {
         let analytics =
             Analytics::try_from(Connection::open_in_memory().unwrap()).unwrap();
@@ -1130,6 +1072,7 @@ mod tests {
                      CREATE TABLE span_exceptions (occurred_at BIGINT); \
                      CREATE TABLE uptime_results (checked_at BIGINT); \
                      CREATE TABLE cron_runs (finished_at BIGINT); \
+                     CREATE TABLE deleted_subjects (deleted_at BIGINT); \
                      CREATE TABLE log_lines (logged_at BIGINT); \
                      CREATE TABLE log_volume (minute BIGINT); \
                      INSERT INTO server_states VALUES (1), (500);",
@@ -1144,6 +1087,7 @@ mod tests {
             volume_cutoff_ms: 0,
             point_cutoff_ms: 100,
             rollup_cutoff_ms: 0,
+            uptime_cutoff_ms: 0,
             keep_unarchived: false,
         };
         analytics.purge(purge).await.unwrap();

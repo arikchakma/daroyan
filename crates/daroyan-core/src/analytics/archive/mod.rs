@@ -1,6 +1,7 @@
 pub mod export;
 pub mod recover;
 pub mod search;
+pub mod tables;
 pub mod upkeep;
 
 use std::path::PathBuf;

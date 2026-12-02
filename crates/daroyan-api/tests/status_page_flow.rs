@@ -39,7 +39,6 @@ async fn publishes_monitor_status_on_a_public_page() {
         log_retention_days: 7,
         otlp_log_budget: 1024 * 1024,
         metrics: daroyan_core::config::MetricSettings::default(),
-        backup_dir: None,
         duckdb_max_bytes: None,
         duckdb_max_memory_bytes: 512 * 1024 * 1024,
         archive: None,

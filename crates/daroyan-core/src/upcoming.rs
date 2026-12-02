@@ -363,12 +363,10 @@ fn list_names(names: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
+    use daroyan_migration::duckdb::run_migrations;
     use serde_json::json;
 
     use super::*;
-
-    const MIGRATION_DISKS: &str =
-        include_str!("../../daroyan-migration/duckdb/0009_disk_states.sql");
 
     fn at(day: u32, hour: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 11, day, hour, 0, 0).unwrap()
@@ -467,9 +465,9 @@ mod tests {
 
         analytics
             .run(|conn| {
-                conn.execute_batch(MIGRATION_DISKS)?;
+                run_migrations(conn)?;
 
-                let disk = "INSERT INTO disk_states VALUES (?, ?, ?, 'ext4', 1000, ?)";
+                let disk = "INSERT INTO disk_states VALUES (?, ?, ?, 'ext4', 1000, ?, 0)";
                 for (hour, used) in [(0, 800), (12, 810), (24, 820)] {
                     let taken_at = at(2, 0).timestamp_millis() + hour * 3_600_000;
                     conn.execute(disk, duckdb::params!["srv_1", taken_at, "/", used])?;

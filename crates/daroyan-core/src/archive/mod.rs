@@ -1,5 +1,6 @@
 mod recover;
 mod search;
+mod tables;
 mod upkeep;
 
 use std::path::PathBuf;
@@ -16,16 +17,17 @@ use tokio::io::AsyncWriteExt;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
-use crate::analytics::Analytics;
 use crate::analytics::archive::export::stage_logs;
 use crate::analytics::archive::{
     ArchivedFile, FileKind, FileMeta, HOUR_MS, StagedFile, record_files,
 };
+use crate::analytics::{Analytics, Purge, Retention};
 use crate::config::ArchiveConfig;
 use crate::error::Result;
 
 pub use recover::Reconcile;
 pub use search::{count_any_log_buckets, list_any_log_context, search_logs};
+pub use tables::{TableRestore, TableTidy};
 pub use upkeep::Upkeep;
 
 pub const TENANT: &str = "default";
@@ -38,7 +40,6 @@ const DEFAULT_RETENTION_DAYS: u32 = 90;
 const DEFAULT_LOG_RETENTION_DAYS: u32 = 7;
 const DEFAULT_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const RANGE_SECRET: &str = "daroyan_archive";
-const KEPT_BACKUPS: usize = 2;
 
 #[derive(Clone)]
 pub struct Archive {
@@ -239,34 +240,6 @@ impl Archive {
         Ok((path, bytes))
     }
 
-    pub fn backup_dir(&self) -> PathBuf {
-        self.work_dir.join("backups")
-    }
-
-    pub async fn upload_backup(&self, local: &std::path::Path, name: &str) -> Result<()> {
-        let backups = self.object_path("backups");
-        self.upload_file(local, &backups.clone().join(name)).await?;
-
-        let mut paths: Vec<Path> = self
-            .store
-            .list(Some(&backups))
-            .map_ok(|object| object.location)
-            .try_filter(|path| {
-                std::future::ready(path.filename().is_some_and(|name| {
-                    name.starts_with("daroyan-") && name.ends_with(".duckdb")
-                }))
-            })
-            .try_collect()
-            .await?;
-        paths.sort_unstable();
-        let excess = paths.len().saturating_sub(KEPT_BACKUPS);
-        for path in &paths[..excess] {
-            self.store.delete(path).await?;
-        }
-
-        Ok(())
-    }
-
     async fn upload_file(&self, local: &std::path::Path, path: &Path) -> Result<u64> {
         let mut source = tokio::fs::File::open(local).await?;
         let bytes = source.metadata().await?.len();
@@ -352,30 +325,58 @@ impl Archive {
         Ok(())
     }
 
-    async fn run_export(&self, analytics: &Analytics) {
+    async fn run_export(&self, analytics: &Analytics, tables_ready: &mut bool) {
         let exported = async {
             self.catch_up(analytics).await?;
             self.export_logs(analytics).await
         };
-
-        match exported.await {
-            Ok(done) => {
-                self.remember_error(None);
-                tracing::info!(
-                    files = done.files,
-                    rows = done.rows,
-                    bytes = done.bytes,
-                    "archived logs"
-                );
-            }
-            Err(error) => {
-                self.remember_error(Some(error.to_string()));
-                tracing::error!(%error, "archive logs");
-            }
+        let logs = exported.await;
+        match &logs {
+            Ok(done) => tracing::info!(
+                files = done.files,
+                rows = done.rows,
+                bytes = done.bytes,
+                "archived logs"
+            ),
+            Err(error) => tracing::error!(%error, "archive logs"),
         }
+
+        let tables = self.run_table_export(analytics, tables_ready).await;
+        let error = logs.err().or(tables.err()).map(|error| error.to_string());
+        self.remember_error(error);
     }
 
-    async fn run_upkeep(&self, analytics: &Analytics) {
+    async fn run_table_export(
+        &self,
+        analytics: &Analytics,
+        tables_ready: &mut bool,
+    ) -> Result<()> {
+        if !*tables_ready {
+            let restored = self.restore_tables(analytics).await.inspect_err(|error| {
+                tracing::error!(%error, "restore tables from the archive");
+            })?;
+            if restored.files > 0 {
+                tracing::info!(
+                    tables = restored.tables,
+                    files = restored.files,
+                    "restored tables from the archive"
+                );
+            }
+            *tables_ready = true;
+        }
+
+        let done = self.export_tables(analytics).await?;
+        tracing::info!(
+            files = done.files,
+            rows = done.rows,
+            bytes = done.bytes,
+            "archived tables"
+        );
+
+        Ok(())
+    }
+
+    async fn run_upkeep(&self, analytics: &Analytics, retention: Retention) {
         self.remember_upkeep_error(None);
         let tidied = async {
             self.catch_up(analytics).await?;
@@ -394,10 +395,28 @@ impl Archive {
                 tracing::error!(%error, "tidy the log archive");
             }
         }
+
+        let purge = Purge::at(Utc::now().timestamp_millis(), retention);
+        match self.tidy_tables(analytics, purge).await {
+            Ok(done) => tracing::info!(
+                merged = done.merged,
+                expired = done.expired,
+                deleted = done.deleted,
+                "tidied the table archive"
+            ),
+            Err(error) => {
+                self.remember_upkeep_error(Some(error.to_string()));
+                tracing::error!(%error, "tidy the table archive");
+            }
+        }
     }
 }
 
-pub fn spawn_archive_task(archive: Archive, analytics: Analytics) -> JoinHandle<()> {
+pub fn spawn_archive_task(
+    archive: Archive,
+    analytics: Analytics,
+    retention: Retention,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
         if let Err(error) = archive.check().await {
             archive.remember_error(Some(error.to_string()));
@@ -415,10 +434,11 @@ pub fn spawn_archive_task(archive: Archive, analytics: Analytics) -> JoinHandle<
         );
         upkeep.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
+        let mut tables_ready = false;
         loop {
             tokio::select! {
-                _ = export.tick() => archive.run_export(&analytics).await,
-                _ = upkeep.tick() => archive.run_upkeep(&analytics).await,
+                _ = export.tick() => archive.run_export(&analytics, &mut tables_ready).await,
+                _ = upkeep.tick() => archive.run_upkeep(&analytics, retention).await,
             }
         }
     })

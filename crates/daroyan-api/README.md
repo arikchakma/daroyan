@@ -17,7 +17,7 @@ The release binary embeds `install.sh` and the dashboard from `apps/web/build/cl
 
 Users sign in with Google. Create an OAuth client in Google Cloud with the redirect URI `APP_URL/v1/auth/google/callback`, then set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `APP_URL`. `ALLOWED_EMAILS` lists the owners, as emails or `@domain`. They are always admins and cannot be removed from the app. A session lasts 30 days.
 
-Admins invite more people in Settings › Members (`/v1/members`) as an admin or a member. No email is sent: an invited person signs in with the Google account for that email. Members see everything and can handle incidents, mutes and check runs. Adding, changing or deleting servers, checks, crons, alert rules, status pages, integrations, backups, telemetry tokens and members needs an admin, which the `AdminUser` extractor enforces on those routes, so MCP tokens follow the same rules. Access is checked on every request, so removing someone signs them out and stops their MCP tokens right away.
+Admins invite more people in Settings › Members (`/v1/members`) as an admin or a member. No email is sent: an invited person signs in with the Google account for that email. Members see everything and can handle incidents, mutes and check runs. Adding, changing or deleting servers, checks, crons, alert rules, status pages, integrations, telemetry tokens and members needs an admin, which the `AdminUser` extractor enforces on those routes, so MCP tokens follow the same rules. Access is checked on every request, so removing someone signs them out and stops their MCP tokens right away.
 
 ## Release
 
@@ -173,7 +173,7 @@ Never edit a generated entity or an applied DuckDB file. Add a new migration. St
 
 SQLite: run [Litestream](https://litestream.io) next to the API. It streams every change, so a restore loses at most a few seconds.
 
-DuckDB: set `DUCKDB_BACKUP_DIR`. Every 6 hours the API copies the database into `daroyan-<time>.duckdb` in that folder with `COPY FROM DATABASE`, while it holds the only connection, so the copy is consistent. It writes `<name>.partial` first and renames it when done, so an uploader can move every `daroyan-*.duckdb` file safely. The `daroyan_api` role in `infra-ansible` runs both and uploads to R2.
+DuckDB: set `ARCHIVE_URL`. Every hour the API exports each DuckDB table to Parquet in the bucket, and an empty DuckDB file is filled from those files at startup. The code is in `daroyan-core/src/archive/tables.rs` and `daroyan-core/src/analytics/archive/tables.rs`. See Table archive in `DEPLOY.md`.
 
 ## Limits
 

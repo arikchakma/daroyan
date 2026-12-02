@@ -462,7 +462,8 @@ mod tests {
                     "CREATE TABLE server_states (server_id VARCHAR); \
                      CREATE TABLE disk_states (server_id VARCHAR); \
                      CREATE TABLE server_events (server_id VARCHAR); \
-                     CREATE TABLE spans (server_id VARCHAR);",
+                     CREATE TABLE spans (server_id VARCHAR); \
+                     CREATE TABLE deleted_subjects (kind VARCHAR, subject_id VARCHAR, deleted_at BIGINT, PRIMARY KEY (kind, subject_id));",
                 )
             })
             .unwrap();

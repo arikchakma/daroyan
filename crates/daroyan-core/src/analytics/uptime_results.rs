@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
-use duckdb::{OptionalExt, params};
+use chrono::Utc;
+use duckdb::{Connection, OptionalExt, params};
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::analytics::Analytics;
+use crate::analytics::archive::tables::{Subject, record_deletion};
 use crate::error::Result;
 use crate::uptime::probe::Probe;
 
@@ -89,7 +91,8 @@ pub async fn append_result(
         .write(move |conn| {
             conn.execute(
                 "INSERT INTO uptime_results (check_id, checked_at, status, code, response_ms, error, \
-                 cert_expires_at, dns_ms, connect_ms, tls_ms, ttfb_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 cert_expires_at, dns_ms, connect_ms, tls_ms, ttfb_ms, ingested_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
                     check_id,
                     probe.at.timestamp_millis(),
@@ -102,6 +105,7 @@ pub async fn append_result(
                     probe.timings.connect_ms,
                     probe.timings.tls_ms,
                     probe.timings.ttfb_ms,
+                    Utc::now().timestamp_millis(),
                 ],
             )
             .map(|_| ())
@@ -389,10 +393,21 @@ pub async fn find_last_up(
 pub async fn delete_check_results(analytics: &Analytics, check_id: String) -> Result<()> {
     analytics
         .write(move |conn| {
-            conn.execute("DELETE FROM uptime_results WHERE check_id = ?", [check_id])
-                .map(|_| ())
+            record_deletion(
+                conn,
+                Subject::Check,
+                &check_id,
+                Utc::now().timestamp_millis(),
+            )?;
+            delete_check(conn, &check_id)
         })
         .await
+}
+
+pub fn delete_check(conn: &Connection, check_id: &str) -> duckdb::Result<()> {
+    conn.execute("DELETE FROM uptime_results WHERE check_id = ?", [check_id])?;
+
+    Ok(())
 }
 
 pub async fn aggregate_check_metric(
