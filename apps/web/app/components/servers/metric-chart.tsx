@@ -131,7 +131,7 @@ export function MetricChart(props: MetricChartProps) {
     const lines = series.slice().reverse();
 
     const definition = defineChart({
-      gradients: series.map((line, index) => ({
+      gradients: (isStacked ? [] : series).map((line, index) => ({
         id: `area-${index}`,
         x1: 0,
         y1: 0,

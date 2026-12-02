@@ -9,15 +9,8 @@ import { Menu } from '~/components/ui/menu';
 import { serverQueries } from '~/queries/servers';
 import type { MetricRange } from '~/queries/servers';
 import { formatCount, formatPercent, formatSpeed, formatUsedOf, getPercent } from '~/utils/format';
-import { CRITICAL_PERCENT, METRIC_RANGE_MS, getDiskTotals, getLoadTone, isUsageCritical } from '~/utils/servers';
-
-const RANGES: { value: MetricRange; label: string }[] = [
-  { value: '1h', label: 'Last Hour' },
-  { value: '6h', label: 'Last 6 Hours' },
-  { value: '24h', label: 'Last 24 Hours' },
-  { value: '7d', label: 'Last 7 Days' },
-  { value: '30d', label: 'Last 30 Days' },
-];
+import { METRIC_RANGES, readMetricRange } from '~/utils/metrics';
+import { CRITICAL_PERCENT, getDiskTotals, getLoadTone, isUsageCritical } from '~/utils/servers';
 
 type MetricsSectionProps = {
   serverId: string;
@@ -32,7 +25,7 @@ export function MetricsSection(props: MetricsSectionProps) {
 
   const { data: metrics, dataUpdatedAt } = useQuery(serverQueries.metrics(serverId, range));
   const to = dataUpdatedAt || Date.now();
-  const from = to - METRIC_RANGE_MS[range];
+  const from = to - readMetricRange(range).ms;
 
   const points = metrics?.points ?? [];
   const times = points.map((point) => point.at);
@@ -148,14 +141,14 @@ export function MetricsSection(props: MetricsSectionProps) {
         <Menu.Root>
           <Menu.Trigger render={<Button variant="secondary" size="xs" />}>
             <Icon name="calendar" />
-            {RANGES.find((item) => item.value === range)?.label}
+            {readMetricRange(range).label}
             <Icon name="chevron-down" />
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Positioner align="end">
               <Menu.Popup className="min-w-40">
                 <Menu.RadioGroup value={range} onValueChange={(value: MetricRange) => onRangeChange(value)}>
-                  {RANGES.map((item) => (
+                  {METRIC_RANGES.map((item) => (
                     <Menu.RadioItem key={item.value} value={item.value}>
                       {item.label}
                     </Menu.RadioItem>

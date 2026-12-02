@@ -27,13 +27,17 @@ export function hasOtherContainers(points: ContainerPoint[], charted: string[]) 
   return points.some((point) => !charted.includes(point.group));
 }
 
+function getTimes(points: ContainerPoint[]) {
+  return [...new Set(points.map((point) => point.at))].sort((left, right) => left - right);
+}
+
 export function getContainerSeries(
   points: ContainerPoint[],
   charted: string[],
   hasOther: boolean,
   read: (point: ContainerPoint) => number
 ) {
-  const times = [...new Set(points.map((point) => point.at))].sort((left, right) => left - right);
+  const times = getTimes(points);
   const positions = new Map(times.map((at, index) => [at, index]));
   const labels = [...charted, OTHER_CONTAINERS];
   const lines = new Map(labels.map((label) => [label, times.map(() => 0)]));
@@ -63,12 +67,19 @@ export function getStackedTotals(series: ChartSeries[]) {
 }
 
 export function getGroupValues(points: ContainerPoint[]) {
+  const times = getTimes(points);
+  const positions = new Map(times.map((at, index) => [at, index]));
   const values = new Map<string, { cpu: number[]; memory: number[] }>();
 
   for (const point of points) {
-    const group = values.get(point.group) ?? { cpu: [], memory: [] };
-    group.cpu.push(point.cpu);
-    group.memory.push(point.mem_used);
+    const position = positions.get(point.at);
+    if (position === undefined) {
+      continue;
+    }
+
+    const group = values.get(point.group) ?? { cpu: times.map(() => 0), memory: times.map(() => 0) };
+    group.cpu[position] = point.cpu;
+    group.memory[position] = point.mem_used;
     values.set(point.group, group);
   }
 

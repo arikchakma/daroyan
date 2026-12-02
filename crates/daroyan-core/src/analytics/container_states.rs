@@ -91,14 +91,24 @@ pub struct ContainerValue {
     pub limit_percent: Option<f64>,
 }
 
+impl ContainerMeasure {
+    pub fn percent(
+        self,
+        value: f64,
+        limit_percent: Option<f64>,
+        host_total: u64,
+    ) -> Option<f64> {
+        match self {
+            Self::Cpu => Some(value),
+            Self::Memory => limit_percent
+                .or_else(|| (host_total > 0).then(|| value * 100.0 / host_total as f64)),
+        }
+    }
+}
+
 impl ContainerValue {
     pub fn percent(&self, measure: ContainerMeasure, host_total: u64) -> Option<f64> {
-        match measure {
-            ContainerMeasure::Cpu => Some(self.value),
-            ContainerMeasure::Memory => self.limit_percent.or_else(|| {
-                (host_total > 0).then(|| self.value * 100.0 / host_total as f64)
-            }),
-        }
+        measure.percent(self.value, self.limit_percent, host_total)
     }
 }
 
@@ -174,15 +184,9 @@ pub fn append_containers(conn: &Connection, rows: &[ContainerRow]) -> duckdb::Re
             row.server_id,
             row.taken_at,
             group.group,
-            group.names.join(","),
-            group.source.map(ContainerSource::as_str),
             group.cpu,
             group.mem_used,
             group.mem_limit,
-            group.net_in_speed,
-            group.net_out_speed,
-            group.read_speed,
-            group.write_speed,
         ])?;
     }
 
@@ -208,26 +212,23 @@ pub async fn list_container_points(
         0 => "NULL".to_string(),
         count => vec!["?"; count].join(", "),
     };
-    let values: Vec<SqlValue> = groups
-        .into_iter()
-        .map(SqlValue::Text)
-        .chain([
-            SqlValue::BigInt(bucket_ms),
-            SqlValue::BigInt(bucket_ms),
-            SqlValue::Text(server_id.to_string()),
-            SqlValue::BigInt(from_ms),
-        ])
-        .collect();
+    let values: Vec<SqlValue> =
+        [SqlValue::BigInt(bucket_ms), SqlValue::BigInt(bucket_ms)]
+            .into_iter()
+            .chain(groups.into_iter().map(SqlValue::Text))
+            .chain([SqlValue::Text(server_id.to_string()), SqlValue::BigInt(from_ms)])
+            .collect();
 
     analytics
         .read(move |conn| {
             let mut statement = conn.prepare(&format!(
-                "SELECT bucket, CASE WHEN container_group IN ({marks}) THEN container_group ELSE '' END, \
-                 sum(cpu), sum(mem_used) FROM ( \
-                 SELECT (taken_at // ?) * ? AS bucket, container_group, avg(cpu) AS cpu, \
-                 avg(mem_used) AS mem_used FROM container_states \
-                 WHERE server_id = ? AND taken_at >= ? GROUP BY 1, 2) \
-                 GROUP BY 1, 2 ORDER BY 1, 2"
+                "WITH samples AS ( \
+                 SELECT (taken_at // ?) * ? AS bucket, taken_at, \
+                 CASE WHEN container_group IN ({marks}) THEN container_group ELSE '' END AS shown, \
+                 cpu, mem_used FROM container_states WHERE server_id = ? AND taken_at >= ?), \
+                 reports AS (SELECT bucket, count(DISTINCT taken_at) AS count FROM samples GROUP BY 1) \
+                 SELECT bucket, shown, sum(cpu) / any_value(count), sum(mem_used) / any_value(count) \
+                 FROM samples JOIN reports USING (bucket) GROUP BY 1, 2 ORDER BY 1, 2"
             ))?;
 
             statement
@@ -240,71 +241,6 @@ pub async fn list_container_points(
                     })
                 })?
                 .collect()
-        })
-        .await
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ContainerSample {
-    pub at: i64,
-    pub cpu: f64,
-    pub mem_used: f64,
-    pub limit_percent: Option<f64>,
-}
-
-impl ContainerSample {
-    pub fn percent(&self, measure: ContainerMeasure, host_total: u64) -> Option<f64> {
-        ContainerValue {
-            group: String::new(),
-            value: match measure {
-                ContainerMeasure::Cpu => self.cpu,
-                ContainerMeasure::Memory => self.mem_used,
-            },
-            limit_percent: self.limit_percent,
-        }
-        .percent(measure, host_total)
-    }
-}
-
-pub type ServerSamples = HashMap<String, BTreeMap<String, Vec<ContainerSample>>>;
-
-pub async fn list_container_samples(
-    analytics: &Analytics,
-    since: i64,
-    bucket_ms: i64,
-) -> Result<ServerSamples> {
-    analytics
-        .read(move |conn| {
-            let mut statement = conn.prepare(
-                "SELECT server_id, container_group, (taken_at // ?) * ? AS at, avg(cpu), \
-                 avg(mem_used), avg(mem_used * 100.0 / nullif(mem_limit, 0)) \
-                 FROM container_states WHERE taken_at >= ? GROUP BY 1, 2, 3 ORDER BY 1, 2, 3",
-            )?;
-            let rows = statement.query_map(params![bucket_ms, bucket_ms, since], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    ContainerSample {
-                        at: row.get(2)?,
-                        cpu: row.get(3)?,
-                        mem_used: row.get(4)?,
-                        limit_percent: row.get(5)?,
-                    },
-                ))
-            })?;
-
-            let mut samples = ServerSamples::new();
-            for row in rows {
-                let (server_id, group, sample) = row?;
-                samples
-                    .entry(server_id)
-                    .or_default()
-                    .entry(group)
-                    .or_default()
-                    .push(sample);
-            }
-
-            Ok(samples)
         })
         .await
 }
@@ -449,7 +385,7 @@ mod tests {
         .unwrap();
         assert_eq!(points.len(), 2);
         assert_eq!(points[0].group, "");
-        assert!((points[0].mem_used - 12.0).abs() < f64::EPSILON);
+        assert!((points[0].mem_used - 6.0).abs() < f64::EPSILON);
         assert_eq!(points[1].group, "app");
         assert!((points[1].mem_used - 600.0).abs() < f64::EPSILON);
 
@@ -465,14 +401,8 @@ mod tests {
         assert!((app.value - 800.0).abs() < f64::EPSILON);
         assert_eq!(app.percent(ContainerMeasure::Memory, 4096), Some(78.125));
 
-        let samples = list_container_samples(&analytics, 0, 60_000).await.unwrap();
-        let app = &samples["srv_1"]["app"];
-        assert_eq!(app.len(), 1);
-        assert_eq!(app[0].percent(ContainerMeasure::Memory, 4096), Some(78.125));
-        assert_eq!(
-            samples["srv_1"]["ci-1"][0].percent(ContainerMeasure::Memory, 100),
-            Some(5.0)
-        );
+        let ci = values["srv_1"].iter().find(|value| value.group == "ci-1").unwrap();
+        assert_eq!(ci.percent(ContainerMeasure::Memory, 100), Some(5.0));
 
         drop(analytics);
         let _ = std::fs::remove_file(&path);

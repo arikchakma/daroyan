@@ -15,6 +15,7 @@ use crate::docker_read::{self, DockerRead, helper_path};
 const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 const DOCKER_SOCKET: &str = "/var/run/docker.sock";
 const LIST_INTERVAL: Duration = Duration::from_secs(30);
+const MAX_BACKOFF: u32 = 32;
 const MAX_REPORTED: usize = 50;
 const SHORT_ID: usize = 12;
 const NO_LIMIT: u64 = 1 << 62;
@@ -140,7 +141,13 @@ impl ContainerStatsReader {
     }
 
     fn take_listing(&mut self) {
-        let listing = self.listing.get_or_insert_with(start_listing);
+        if self.listing.is_none() {
+            self.listing = start_listing();
+        }
+        let Some(listing) = &self.listing else {
+            return;
+        };
+
         let listing = listing.lock().unwrap_or_else(PoisonError::into_inner);
         if listing.version == self.version {
             return;
@@ -150,18 +157,21 @@ impl ContainerStatsReader {
         self.running = listing.running.clone();
         drop(listing);
 
+        let mut cgroups = std::mem::take(&mut self.cgroups);
         self.cgroups = self
             .running
             .iter()
             .filter_map(|running| {
-                find_cgroup(Path::new(CGROUP_ROOT), &running.id)
-                    .map(|cgroup| (running.id.clone(), cgroup))
+                let cgroup = cgroups
+                    .remove(&running.id)
+                    .or_else(|| find_cgroup(Path::new(CGROUP_ROOT), &running.id))?;
+                Some((running.id.clone(), cgroup))
             })
             .collect();
     }
 }
 
-fn start_listing() -> SharedListing {
+fn start_listing() -> Option<SharedListing> {
     let listing = SharedListing::default();
     let shared = Arc::clone(&listing);
 
@@ -169,7 +179,7 @@ fn start_listing() -> SharedListing {
         thread::Builder::new()
             .name("container-list".to_string())
             .spawn(move || {
-                let mut has_failed = false;
+                let mut failures: u32 = 0;
 
                 loop {
                     match docker_read::run(&DockerRead::Running) {
@@ -178,25 +188,29 @@ fn start_listing() -> SharedListing {
                                 shared.lock().unwrap_or_else(PoisonError::into_inner);
                             listing.running = parse_running(&output);
                             listing.version += 1;
-                            has_failed = false;
+                            failures = 0;
                         }
-                        Err(error) if has_failed => {
+                        Err(error) if failures > 0 => {
                             debug!("could not list running containers: {error:#}");
+                            failures = failures.saturating_add(1);
                         }
                         Err(error) => {
                             warn!("could not list running containers: {error:#}");
-                            has_failed = true;
+                            failures = 1;
                         }
                     }
 
-                    thread::sleep(LIST_INTERVAL);
+                    thread::sleep(LIST_INTERVAL * failures.clamp(1, MAX_BACKOFF));
                 }
             });
-    if let Err(error) = spawned {
-        warn!("could not start the container list thread: {error}");
-    }
 
-    listing
+    match spawned {
+        Ok(_) => Some(listing),
+        Err(error) => {
+            warn!("could not start the container list thread: {error}");
+            None
+        }
+    }
 }
 
 fn parse_running(output: &str) -> Vec<Running> {

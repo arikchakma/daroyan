@@ -969,10 +969,9 @@ pub fn describe_condition(condition: &Condition, for_secs: u32) -> String {
         Condition::ContainerCpu { above, name } => {
             format!("{} CPU above {above}%", name.as_deref().unwrap_or("Container"))
         }
-        Condition::ContainerMemory { above, name } => format!(
-            "{} memory above {above}% of its limit",
-            name.as_deref().unwrap_or("Container")
-        ),
+        Condition::ContainerMemory { above, name } => {
+            format!("{} memory above {above}%", name.as_deref().unwrap_or("Container"))
+        }
         Condition::UptimeDown => "Uptime check down".to_string(),
         Condition::ResponseTime { above } => {
             format!("Response time above {}", format_ms(*above))

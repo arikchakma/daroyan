@@ -17,7 +17,7 @@ import {
   hasOtherContainers,
 } from '~/utils/containers';
 import { formatBytes, formatPercent, getPercent } from '~/utils/format';
-import { METRIC_RANGE_MS } from '~/utils/servers';
+import { readMetricRange } from '~/utils/metrics';
 
 type ContainersSectionProps = {
   serverId: string;
@@ -34,7 +34,7 @@ export function ContainersSection(props: ContainersSectionProps) {
     enabled: hasContainers,
   });
   const to = dataUpdatedAt || Date.now();
-  const from = to - METRIC_RANGE_MS[range];
+  const from = to - readMetricRange(range).ms;
 
   const groups = useMemo(() => data?.groups ?? [], [data]);
   const points = useMemo(() => data?.points ?? [], [data]);

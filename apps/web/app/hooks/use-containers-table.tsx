@@ -41,7 +41,12 @@ function StackedValue(props: StackedValueProps) {
   );
 }
 
-function formatOptionalSpeed(value: number | null | undefined) {
+type SpeedValueProps = {
+  value?: number | null;
+};
+
+function SpeedValue(props: SpeedValueProps) {
+  const { value } = props;
   if (value === null || value === undefined) {
     return <Dash />;
   }
@@ -121,8 +126,16 @@ export function useContainersTable(options: UseContainersTableOptions) {
           meta: { width: 120, align: 'right', hideBelow: 'md' },
           cell: ({ row }) => (
             <StackedValue
-              value={<>↓ {formatOptionalSpeed(row.original.net_in_speed)}</>}
-              detail={<>↑ {formatOptionalSpeed(row.original.net_out_speed)}</>}
+              value={
+                <>
+                  ↓ <SpeedValue value={row.original.net_in_speed} />
+                </>
+              }
+              detail={
+                <>
+                  ↑ <SpeedValue value={row.original.net_out_speed} />
+                </>
+              }
             />
           ),
         }),
@@ -132,8 +145,12 @@ export function useContainersTable(options: UseContainersTableOptions) {
           meta: { width: 112, align: 'right', hideBelow: 'lg' },
           cell: ({ row }) => (
             <StackedValue
-              value={formatOptionalSpeed(row.original.read_speed)}
-              detail={<>Write {formatOptionalSpeed(row.original.write_speed)}</>}
+              value={<SpeedValue value={row.original.read_speed} />}
+              detail={
+                <>
+                  Write <SpeedValue value={row.original.write_speed} />
+                </>
+              }
             />
           ),
         }),

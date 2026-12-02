@@ -7,11 +7,12 @@ use duckdb::params;
 use crate::alerts::evaluate::{Level, format_rate, make_trace_reading, rate};
 use crate::alerts::logins::{LOGIN_WINDOW_MS, LoginHit, find_login_hits};
 use crate::alerts::rules::{
-    Condition, MAX_METRIC_GROUPS, Scope, Target, TraceRule, read_log_severity,
+    Condition, ContainerRule, MAX_METRIC_GROUPS, Scope, Target, TraceRule,
+    read_log_severity,
 };
 use crate::analytics::Analytics;
 use crate::analytics::access::Since;
-use crate::analytics::container_states::list_container_samples;
+use crate::analytics::container_states::ContainerMeasure;
 use crate::analytics::log_lines::{
     LogMatch, OTLP_SERVER_ID, OTLP_SERVER_NAME, count_logs_by_source, list_busy_windows,
 };
@@ -30,7 +31,6 @@ use crate::servers::status::get_percent;
 const MAX_SAMPLE_GAP_MS: i64 = 60_000;
 const MAX_HITS: usize = 200;
 const MAX_TRACE_WINDOWS: u32 = 50_000;
-const CONTAINER_BUCKET_MS: i64 = 60_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BacktestHit {
@@ -100,23 +100,44 @@ pub async fn backtest_rule(
         ));
     }
 
-    let container_samples = match condition.container_rule() {
-        Some(_) => {
-            Some(list_container_samples(analytics, since, CONTAINER_BUCKET_MS).await?)
-        }
-        None => None,
-    };
+    if let (Some(rule), Some(above)) = (condition.container_rule(), condition.critical())
+    {
+        let hosts: HashMap<String, u64> = servers
+            .iter()
+            .filter(|server| server_in_scope(server, scope))
+            .map(|server| (server.id.clone(), read_mem_total(server)))
+            .collect();
+        let runs =
+            find_container_runs(analytics, rule, above, for_ms, hosts, since).await?;
+        let names: HashMap<&str, &str> = servers
+            .iter()
+            .map(|server| (server.id.as_str(), server.name.as_str()))
+            .collect();
+        let mut hits: Vec<BacktestHit> = runs
+            .into_iter()
+            .map(|run| BacktestHit {
+                server_name: names
+                    .get(run.server_id.as_str())
+                    .copied()
+                    .unwrap_or_default()
+                    .to_string(),
+                server_id: run.server_id,
+                subject: run.group,
+                value: format_rate(run.peak),
+                at: run.at,
+            })
+            .collect();
+        hits.sort_by_key(|hit| std::cmp::Reverse(hit.at));
+        hits.truncate(MAX_HITS);
+        return Ok(Some(hits));
+    }
 
     let mut hits = Vec::new();
     for server in &servers {
-        let labels: Vec<String> =
-            serde_json::from_value(server.labels.clone()).unwrap_or_default();
-        if !scope.includes(&server.id, &labels) {
+        if !server_in_scope(server, scope) {
             continue;
         }
-        let mem_total = serde_json::from_value::<Host>(server.host.clone())
-            .map(|host| host.mem_total)
-            .unwrap_or_default();
+        let mem_total = read_mem_total(server);
         let make_hit = |subject: &str, value: String, at: i64| BacktestHit {
             server_id: server.id.clone(),
             server_name: server.name.clone(),
@@ -132,32 +153,6 @@ pub async fn backtest_rule(
             }
             continue;
         }
-        if let (Some(rule), Some(above)) =
-            (condition.container_rule(), condition.critical())
-        {
-            let groups = container_samples
-                .as_ref()
-                .and_then(|samples| samples.get(&server.id))
-                .into_iter()
-                .flatten()
-                .filter(|(group, _)| rule.includes(group));
-
-            for (group, samples) in groups {
-                let samples: Vec<Sample> = samples
-                    .iter()
-                    .filter_map(|sample| {
-                        let value = sample.percent(rule.measure, mem_total)?;
-                        Some(Sample { at: sample.at, value })
-                    })
-                    .collect();
-
-                for (at, peak) in find_runs(&samples, above, for_ms) {
-                    hits.push(make_hit(group, format_rate(peak), at));
-                }
-            }
-            continue;
-        }
-
         let rows = read_metric_rows(analytics, &server.id, since).await?;
         match condition {
             Condition::Offline => {
@@ -433,6 +428,19 @@ async fn backtest_metric(
     Ok(hits)
 }
 
+fn server_in_scope(server: &Server, scope: &Scope) -> bool {
+    let labels: Vec<String> =
+        serde_json::from_value(server.labels.clone()).unwrap_or_default();
+
+    scope.includes(&server.id, &labels)
+}
+
+fn read_mem_total(server: &Server) -> u64 {
+    serde_json::from_value::<Host>(server.host.clone())
+        .map(|host| host.mem_total)
+        .unwrap_or_default()
+}
+
 async fn read_metric_rows(
     analytics: &Analytics,
     server_id: &str,
@@ -488,33 +496,130 @@ fn to_samples(rows: &[MetricRow], read: impl Fn(&MetricRow) -> f64) -> Vec<Sampl
         .collect()
 }
 
-fn find_runs(samples: &[Sample], above: f64, for_ms: i64) -> Vec<(i64, f64)> {
-    let mut runs = Vec::new();
-    let mut current: Option<(Sample, Sample, f64)> = None;
-    for sample in samples {
-        let is_breach = sample.value > above;
-        current = match current {
+struct RunFinder {
+    above: f64,
+    for_ms: i64,
+    current: Option<(Sample, Sample, f64)>,
+    runs: Vec<(i64, f64)>,
+}
+
+impl RunFinder {
+    fn new(above: f64, for_ms: i64) -> Self {
+        Self { above, for_ms, current: None, runs: Vec::new() }
+    }
+
+    fn push(&mut self, sample: Sample) {
+        let is_breach = sample.value > self.above;
+        self.current = match self.current.take() {
             Some((first, last, peak))
                 if is_breach && sample.at - last.at <= MAX_SAMPLE_GAP_MS =>
             {
-                Some((first, *sample, peak.max(sample.value)))
+                Some((first, sample, peak.max(sample.value)))
             }
             previous => {
-                if let Some((first, last, peak)) = previous
-                    && last.at - first.at >= for_ms
-                {
-                    runs.push((first.at, peak));
-                }
-                is_breach.then_some((*sample, *sample, sample.value))
+                self.close(previous);
+                is_breach.then_some((sample, sample, sample.value))
             }
         };
     }
-    if let Some((first, last, peak)) = current
-        && last.at - first.at >= for_ms
-    {
-        runs.push((first.at, peak));
+
+    fn close(&mut self, run: Option<(Sample, Sample, f64)>) {
+        if let Some((first, last, peak)) = run
+            && last.at - first.at >= self.for_ms
+        {
+            self.runs.push((first.at, peak));
+        }
     }
-    runs
+
+    fn finish(mut self) -> Vec<(i64, f64)> {
+        let current = self.current.take();
+        self.close(current);
+        self.runs
+    }
+}
+
+fn find_runs(samples: &[Sample], above: f64, for_ms: i64) -> Vec<(i64, f64)> {
+    let mut finder = RunFinder::new(above, for_ms);
+    for sample in samples {
+        finder.push(*sample);
+    }
+
+    finder.finish()
+}
+
+struct ContainerRun {
+    server_id: String,
+    group: String,
+    at: i64,
+    peak: f64,
+}
+
+async fn find_container_runs(
+    analytics: &Analytics,
+    rule: ContainerRule<'_>,
+    above: f64,
+    for_ms: i64,
+    hosts: HashMap<String, u64>,
+    since: i64,
+) -> Result<Vec<ContainerRun>> {
+    let measure = rule.measure;
+    let name = rule.name.map(str::to_string);
+
+    analytics
+        .read(move |conn| {
+            let mut statement = conn.prepare(
+                "SELECT server_id, container_group, taken_at, cpu, mem_used, \
+                 mem_used * 100.0 / nullif(mem_limit, 0) FROM container_states \
+                 WHERE taken_at >= ? AND (?::VARCHAR IS NULL OR container_group = ?) \
+                 ORDER BY 1, 2, 3",
+            )?;
+            let mut rows = statement.query(params![since, name, name])?;
+
+            let mut runs = Vec::new();
+            let mut current: Option<(String, String, RunFinder)> = None;
+            let mut finish = |current: Option<(String, String, RunFinder)>| {
+                if let Some((server_id, group, finder)) = current {
+                    runs.extend(finder.finish().into_iter().map(|(at, peak)| {
+                        ContainerRun {
+                            server_id: server_id.clone(),
+                            group: group.clone(),
+                            at,
+                            peak,
+                        }
+                    }));
+                }
+            };
+
+            while let Some(row) = rows.next()? {
+                let server_id: String = row.get(0)?;
+                let Some(&host_total) = hosts.get(&server_id) else {
+                    continue;
+                };
+                let group: String = row.get(1)?;
+                let value = match measure {
+                    ContainerMeasure::Cpu => row.get(3)?,
+                    ContainerMeasure::Memory => row.get::<_, u64>(4)? as f64,
+                };
+                let Some(value) = measure.percent(value, row.get(5)?, host_total) else {
+                    continue;
+                };
+
+                let is_same = current
+                    .as_ref()
+                    .is_some_and(|(id, name, _)| *id == server_id && *name == group);
+                if !is_same {
+                    finish(current.take());
+                    current = Some((server_id, group, RunFinder::new(above, for_ms)));
+                }
+                if let Some((_, _, finder)) = current.as_mut() {
+                    finder.push(Sample { at: row.get(2)?, value });
+                }
+            }
+            finish(current);
+
+            Ok(runs)
+        })
+        .await
 }
 
 fn find_gaps(times: &[i64], for_ms: i64) -> Vec<i64> {
