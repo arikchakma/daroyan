@@ -48,9 +48,16 @@ pub fn to_event_row(server_id: &str, at: i64, kind: &str) -> EventRow {
 }
 
 pub fn append_events(conn: &Connection, rows: &[EventRow]) -> duckdb::Result<()> {
+    let ingested_at = Utc::now().timestamp_millis();
     let mut appender = conn.appender("server_events")?;
     for row in rows {
-        appender.append_row(params![row.server_id, row.at, row.kind, row.data])?;
+        appender.append_row(params![
+            row.server_id,
+            row.at,
+            row.kind,
+            row.data,
+            ingested_at
+        ])?;
     }
     appender.flush()
 }

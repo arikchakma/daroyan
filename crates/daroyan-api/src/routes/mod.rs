@@ -3,7 +3,6 @@ mod alert_mutes;
 mod alert_rules;
 mod alerts;
 mod auth;
-mod backups;
 mod commands;
 pub mod crons;
 mod health;
@@ -32,7 +31,6 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .merge(health::router())
         .merge(auth::router())
-        .merge(backups::router())
         .merge(instance::router())
         .merge(agent::router())
         .merge(install_tokens::router())

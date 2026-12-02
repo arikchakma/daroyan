@@ -244,22 +244,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/backups": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_backup_status"];
-        put?: never;
-        post: operations["create_backup"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/crons": {
         parameters: {
             query?: never;
@@ -1424,17 +1408,6 @@ export interface components {
             /** Format: int32 */
             for_secs?: number;
             scope: components["schemas"]["Scope"];
-        };
-        Backup: {
-            /** Format: date-time */
-            created_at: string;
-            name: string;
-            /** Format: int64 */
-            size_bytes: number;
-        };
-        BackupStatus: {
-            is_enabled: boolean;
-            last_backup?: components["schemas"]["Backup"] | null;
         };
         Command: {
             /** @example restart_process */
@@ -3264,44 +3237,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
-                };
-            };
-        };
-    };
-    get_backup_status: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BackupStatus"];
-                };
-            };
-        };
-    };
-    create_backup: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Backup"];
                 };
             };
         };

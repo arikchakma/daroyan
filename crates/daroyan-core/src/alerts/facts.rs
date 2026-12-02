@@ -404,18 +404,10 @@ mod tests {
     use chrono::TimeZone;
     use serde_json::json;
 
+    use daroyan_migration::duckdb::run_migrations;
+
     use super::*;
     use crate::alerts::rules::LogGroup;
-
-    const MIGRATION_DISKS: &str =
-        include_str!("../../../daroyan-migration/duckdb/0009_disk_states.sql");
-    const MIGRATIONS: [&str; 5] = [
-        include_str!("../../../daroyan-migration/duckdb/0001_server_states.sql"),
-        include_str!("../../../daroyan-migration/duckdb/0002_log_lines.sql"),
-        include_str!("../../../daroyan-migration/duckdb/0003_log_raw.sql"),
-        include_str!("../../../daroyan-migration/duckdb/0004_uptime_results.sql"),
-        include_str!("../../../daroyan-migration/duckdb/0005_uptime_timings.sql"),
-    ];
 
     fn at(hour: u32, minute: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 10, 28, hour, minute, 0).unwrap()
@@ -496,9 +488,7 @@ mod tests {
     }
 
     fn seed(conn: &duckdb::Connection) -> duckdb::Result<()> {
-        for migration in MIGRATIONS {
-            conn.execute_batch(migration)?;
-        }
+        run_migrations(conn)?;
 
         let log = "INSERT INTO log_lines (server_id, logged_at, service, stream, severity, message) VALUES (?, ?, ?, 'stderr', ?, ?)";
         for (minute, message) in
@@ -519,16 +509,15 @@ mod tests {
             duckdb::params!["srv_1", ms(8, 59), "worker", 13, "memory at 3.6 GB"],
         )?;
         conn.execute(
-            "INSERT INTO server_events VALUES ('srv_1', ?, 'process_exited', '{\"name\":\"worker\",\"code\":137}')",
+            "INSERT INTO server_events VALUES ('srv_1', ?, 'process_exited', '{\"name\":\"worker\",\"code\":137}', 0)",
             [ms(8, 59)],
         )?;
         conn.execute(
-            "INSERT INTO server_events VALUES ('srv_1', ?, 'process_exited', '{\"name\":\"api\",\"oom\":true}')",
+            "INSERT INTO server_events VALUES ('srv_1', ?, 'process_exited', '{\"name\":\"api\",\"oom\":true}', 0)",
             [ms(7, 0)],
         )?;
 
-        conn.execute_batch(MIGRATION_DISKS)?;
-        let disk = "INSERT INTO disk_states VALUES ('srv_1', ?, ?, ?, 100, ?)";
+        let disk = "INSERT INTO disk_states VALUES ('srv_1', ?, ?, ?, 100, ?, 0)";
         for (hour, used) in [(4, 30), (5, 50), (6, 70), (7, 90)] {
             conn.execute(disk, duckdb::params![ms(hour, 0), "/", "ext4", used])?;
             conn.execute(disk, duckdb::params![ms(hour, 0), "/run", "tmpfs", used])?;

@@ -1,6 +1,7 @@
 pub mod export;
 pub mod recover;
 pub mod search;
+pub mod tables;
 pub mod upkeep;
 
 use std::path::PathBuf;
@@ -224,5 +225,5 @@ pub fn create_log_tables(conn: &Connection) -> duckdb::Result<()> {
         conn.execute_batch(sql)?;
     }
 
-    Ok(())
+    conn.execute_batch("ALTER TABLE log_volume ADD COLUMN ingested_at BIGINT")
 }

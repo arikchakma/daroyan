@@ -2,7 +2,6 @@ pub mod alert;
 pub mod alert_delivery;
 pub mod alert_mute;
 pub mod alert_rule;
-pub mod backup;
 pub mod command;
 pub mod cron;
 pub mod incident;

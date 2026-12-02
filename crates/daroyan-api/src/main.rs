@@ -5,7 +5,6 @@ use daroyan_api::app::{build_app, open_state};
 use daroyan_core::alerts::engine::spawn_alert_engine;
 use daroyan_core::analytics::{Retention, spawn_analytics_tasks};
 use daroyan_core::archive::spawn_archive_task;
-use daroyan_core::backup::spawn_backup_task;
 use daroyan_core::config::Config;
 use daroyan_core::crons::spawn_cron_runner;
 use daroyan_core::incidents::spawn_incident_scheduler;
@@ -33,11 +32,9 @@ async fn main() -> anyhow::Result<()> {
         Retention::from(&*state.config),
         state.config.duckdb_max_bytes,
     );
-    let archive_task = state
-        .archive
-        .clone()
-        .map(|archive| spawn_archive_task(archive, analytics.clone()));
-    let backup_task = spawn_backup_task(state.backups(), analytics.clone());
+    let archive_task = state.archive.clone().map(|archive| {
+        spawn_archive_task(archive, analytics.clone(), Retention::from(&*state.config))
+    });
     let alert_engine = spawn_alert_engine(
         state.database.clone(),
         state.agents.clone(),
@@ -74,7 +71,6 @@ async fn main() -> anyhow::Result<()> {
     if let Some(task) = archive_task {
         task.abort();
     }
-    backup_task.abort();
     alert_engine.abort();
     uptime_runner.abort();
     cron_runner.abort();

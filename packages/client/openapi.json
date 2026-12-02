@@ -413,36 +413,6 @@
         }
       }
     },
-    "/v1/backups": {
-      "get": {
-        "operationId": "get_backup_status",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BackupStatus"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "operationId": "create_backup",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Backup"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/crons": {
       "get": {
         "operationId": "list_crons",
@@ -3619,49 +3589,6 @@
           },
           "scope": {
             "$ref": "#/components/schemas/Scope"
-          }
-        }
-      },
-      "Backup": {
-        "type": "object",
-        "required": [
-          "name",
-          "size_bytes",
-          "created_at"
-        ],
-        "properties": {
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "name": {
-            "type": "string"
-          },
-          "size_bytes": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          }
-        }
-      },
-      "BackupStatus": {
-        "type": "object",
-        "required": [
-          "is_enabled"
-        ],
-        "properties": {
-          "is_enabled": {
-            "type": "boolean"
-          },
-          "last_backup": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Backup"
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         }
       },

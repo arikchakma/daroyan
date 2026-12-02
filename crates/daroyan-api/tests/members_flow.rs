@@ -25,7 +25,6 @@ async fn admins_invite_and_remove_members() {
         log_retention_days: 7,
         otlp_log_budget: 1024 * 1024,
         metrics: daroyan_core::config::MetricSettings::default(),
-        backup_dir: None,
         duckdb_max_bytes: None,
         duckdb_max_memory_bytes: 512 * 1024 * 1024,
         archive: None,

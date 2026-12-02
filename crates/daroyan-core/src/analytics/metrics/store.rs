@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+use chrono::Utc;
 use duckdb::{Connection, params};
 
 use crate::analytics::metrics::ingest::{
@@ -70,7 +71,8 @@ pub fn append_metrics(
     appender.flush()?;
     drop(appender);
 
-    conn.execute_batch(
+    let ingested_at = Utc::now().timestamp_millis();
+    conn.execute_batch(&format!(
         "INSERT INTO metric_series
             SELECT DISTINCT ON (staged.series_id)
                 staged.* REPLACE (CAST(staged.bounds AS DOUBLE[]) AS bounds)
@@ -82,9 +84,9 @@ pub fn append_metrics(
             SELECT * REPLACE (
                 CAST(buckets AS UBIGINT[]) AS buckets,
                 CAST(bucket_deltas AS UBIGINT[]) AS bucket_deltas
-            ) FROM metric_points_staging;
+            ), {ingested_at} FROM metric_points_staging;
          DELETE FROM metric_points_staging;",
-    )?;
+    ))?;
 
     transaction.commit()
 }
@@ -199,7 +201,8 @@ fn rebuild_rollups(conn: &Connection, start: i64, end: i64) -> duckdb::Result<()
     )?;
     conn.execute(
         &format!(
-            "INSERT INTO metric_rollups {}",
+            "INSERT INTO metric_rollups SELECT *, {} FROM ({})",
+            Utc::now().timestamp_millis(),
             to_rollup_select(&start.to_string(), &end.to_string())
         ),
         [],

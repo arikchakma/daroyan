@@ -53,7 +53,7 @@ mv -f "$TMP" /usr/local/bin/daroyan-api
 id "$API_USER" >/dev/null 2>&1 || \
   useradd --system --no-create-home --shell /usr/sbin/nologin "$API_USER"
 
-mkdir -p "$DATA_DIR/backups"
+mkdir -p "$DATA_DIR"
 chmod 700 "$DATA_DIR"
 
 # Config precedence: an explicit env file wins; otherwise keep an existing
@@ -73,27 +73,22 @@ HOST=127.0.0.1
 PORT=8900
 DATABASE_URL=sqlite://$DATA_DIR/daroyan.db?mode=rwc
 DUCKDB_PATH=$DATA_DIR/daroyan.duckdb
-DUCKDB_BACKUP_DIR=$DATA_DIR/backups
 CLIENT_IP_HEADER=x-forwarded-for
 TRUSTED_PROXIES=127.0.0.1,::1
 EOF
   chmod 600 "$ENV_FILE"
 fi
 
-if grep -qs "^\(DATABASE_URL\|DUCKDB_PATH\|DUCKDB_BACKUP_DIR\)=.*$OLD_DATA_DIR\(/\|\$\)" "$ENV_FILE"; then
+if grep -qs "^\(DATABASE_URL\|DUCKDB_PATH\)=.*$OLD_DATA_DIR\(/\|\$\)" "$ENV_FILE"; then
   systemctl stop daroyan-api >/dev/null 2>&1 || true
   for name in daroyan.db daroyan.db-wal daroyan.db-shm daroyan.duckdb daroyan.duckdb.wal; do
     if [ -e "$OLD_DATA_DIR/$name" ] && [ ! -e "$DATA_DIR/$name" ]; then
       mv "$OLD_DATA_DIR/$name" "$DATA_DIR/$name"
     fi
   done
-  if [ -d "$OLD_DATA_DIR/backups" ]; then
-    find "$OLD_DATA_DIR/backups" -mindepth 1 -maxdepth 1 -exec mv -n {} "$DATA_DIR/backups/" \;
-    rmdir "$OLD_DATA_DIR/backups" 2>/dev/null || true
-  fi
   sed -i \
-    -e "/^\(DATABASE_URL\|DUCKDB_PATH\|DUCKDB_BACKUP_DIR\)=/s#$OLD_DATA_DIR/#$DATA_DIR/#g" \
-    -e "/^\(DATABASE_URL\|DUCKDB_PATH\|DUCKDB_BACKUP_DIR\)=/s#$OLD_DATA_DIR\$#$DATA_DIR#" \
+    -e "/^\(DATABASE_URL\|DUCKDB_PATH\)=/s#$OLD_DATA_DIR/#$DATA_DIR/#g" \
+    -e "/^\(DATABASE_URL\|DUCKDB_PATH\)=/s#$OLD_DATA_DIR\$#$DATA_DIR#" \
     "$ENV_FILE"
   echo "Moved the API data from $OLD_DATA_DIR to $DATA_DIR and updated $ENV_FILE."
 fi

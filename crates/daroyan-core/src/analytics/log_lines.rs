@@ -3,6 +3,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use chrono::Utc;
 use daroyan_protocol::log::{
     ACCESS_SERVICE, ACCESS_STREAM, LogBatch, SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARN,
 };
@@ -369,9 +370,10 @@ pub fn append_volume(conn: &Connection, rows: &[LogRow]) -> duckdb::Result<()> {
             .or_default() += 1;
     }
 
+    let ingested_at = Utc::now().timestamp_millis();
     let counts: Vec<_> = counts.into_iter().collect();
     for chunk in counts.chunks(VOLUME_CHUNK) {
-        let marks = vec!["(?, ?, ?, ?, ?)"; chunk.len()].join(", ");
+        let marks = vec!["(?, ?, ?, ?, ?, ?)"; chunk.len()].join(", ");
         let values =
             chunk
                 .iter()
@@ -382,12 +384,14 @@ pub fn append_volume(conn: &Connection, rows: &[LogRow]) -> duckdb::Result<()> {
                         SqlValue::Text(service.to_string()),
                         SqlValue::UTinyInt(*severity),
                         SqlValue::BigInt(*lines),
+                        SqlValue::BigInt(ingested_at),
                     ]
                 });
         conn.execute(
             &format!(
-                "INSERT INTO log_volume (minute, server_id, service, severity, lines) VALUES {marks} \
-                 ON CONFLICT DO UPDATE SET lines = lines + excluded.lines"
+                "INSERT INTO log_volume (minute, server_id, service, severity, lines, ingested_at) \
+                 VALUES {marks} ON CONFLICT DO UPDATE \
+                 SET lines = lines + excluded.lines, ingested_at = excluded.ingested_at"
             ),
             params_from_iter(values),
         )?;
@@ -1548,7 +1552,8 @@ mod tests {
         ))?;
         conn.execute_batch(include_str!(
             "../../../daroyan-migration/duckdb/0014_log_volume.sql"
-        ))
+        ))?;
+        conn.execute_batch("ALTER TABLE log_volume ADD COLUMN ingested_at BIGINT")
     }
 
     #[tokio::test]
