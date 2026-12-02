@@ -5,6 +5,7 @@ use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::analytics::container_states::ContainerMeasure;
 use crate::analytics::metrics::query::{
     Aggregation as MetricAggregation, GroupBy, MetricFilter, MetricQuery,
 };
@@ -455,13 +456,30 @@ impl Condition {
         )
     }
 
-    pub fn container_name(&self) -> Option<Option<&str>> {
+    pub fn container_rule(&self) -> Option<ContainerRule<'_>> {
         match self {
-            Self::ContainerCpu { name, .. } | Self::ContainerMemory { name, .. } => {
-                Some(name.as_deref())
-            }
+            Self::ContainerCpu { name, .. } => Some(ContainerRule {
+                measure: ContainerMeasure::Cpu,
+                name: name.as_deref(),
+            }),
+            Self::ContainerMemory { name, .. } => Some(ContainerRule {
+                measure: ContainerMeasure::Memory,
+                name: name.as_deref(),
+            }),
             _ => None,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContainerRule<'a> {
+    pub measure: ContainerMeasure,
+    pub name: Option<&'a str>,
+}
+
+impl ContainerRule<'_> {
+    pub fn includes(&self, group: &str) -> bool {
+        self.name.is_none_or(|name| name == group)
     }
 }
 

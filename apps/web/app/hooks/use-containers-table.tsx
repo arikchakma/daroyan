@@ -16,7 +16,12 @@ import {
 } from '~/utils/containers';
 import { formatBytes, formatPercent, formatSpeed } from '~/utils/format';
 
-type ContainerRow = Schemas['ContainerGroup'] & { id: string; color: string };
+type ContainerRow = Schemas['ContainerGroup'] & {
+  id: string;
+  color: string;
+  cpuValues: number[];
+  memoryValues: number[];
+};
 
 const helper = createColumnHelper<DataTableFeatures, ContainerRow>();
 
@@ -54,19 +59,17 @@ type UseContainersTableOptions = {
 export function useContainersTable(options: UseContainersTableOptions) {
   const { groups, points, charted, cores } = options;
 
-  const rows = useMemo(
-    () =>
-      groups.map((group) => {
-        const index = charted.indexOf(group.group);
+  const rows = useMemo(() => {
+    const values = getGroupValues(points);
 
-        return {
-          ...group,
-          id: group.group,
-          color: getContainerColor(index === -1 ? charted.length : index),
-        };
-      }),
-    [groups, charted]
-  );
+    return groups.map((group) => ({
+      ...group,
+      id: group.group,
+      color: getContainerColor(charted.indexOf(group.group)),
+      cpuValues: values.get(group.group)?.cpu ?? [],
+      memoryValues: values.get(group.group)?.memory ?? [],
+    }));
+  }, [groups, points, charted]);
 
   const columns = useMemo(
     () =>
@@ -93,7 +96,7 @@ export function useContainersTable(options: UseContainersTableOptions) {
           meta: { width: 168, align: 'right' },
           cell: ({ row }) => (
             <span className="flex items-center justify-end gap-3">
-              <Sparkline values={getGroupValues(points, row.original.group, (point) => point.cpu)} />
+              <Sparkline values={row.original.cpuValues} />
               <StackedValue
                 value={formatPercent(row.original.cpu, 2)}
                 detail={getCoresLabel(row.original.cpu, cores)}
@@ -107,7 +110,7 @@ export function useContainersTable(options: UseContainersTableOptions) {
           meta: { width: 196, align: 'right' },
           cell: ({ row }) => (
             <span className="flex items-center justify-end gap-3">
-              <Sparkline values={getGroupValues(points, row.original.group, (point) => point.mem_used)} />
+              <Sparkline values={row.original.memoryValues} />
               <StackedValue value={formatBytes(row.original.mem_used)} detail={getMemoryLimitLabel(row.original)} />
             </span>
           ),
@@ -135,7 +138,7 @@ export function useContainersTable(options: UseContainersTableOptions) {
           ),
         }),
       ]),
-    [points, cores]
+    [cores]
   );
 
   return useDataTable({ columns, data: rows });

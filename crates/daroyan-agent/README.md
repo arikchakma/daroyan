@@ -33,7 +33,7 @@ The script creates the `daroyan` user, writes `/etc/daroyan/agent.yml` once (a r
 
 - It reads the container list, the container state, the logs and the container events. It does not read environment variables or command lines, because these often contain passwords and keys.
 - It accepts only the containers of the `docker` entries in `agent.yml`. `daroyan grants` writes these entries to `/etc/daroyan/docker-read.allow` on every start, so the helper does not read `agent.yml`. The `daroyan` user cannot read the logs or details of other containers.
-- It also lists all running containers for container stats. For each container, the list has only the ID, the name, the network mode, and the compose and Kamal labels that group containers. It has no logs, details or other labels.
+- It also lists all running containers for container stats, also when `agent.yml` has no `docker` entries. For each container, the list has only the ID, the name, the network mode, and the compose and Kamal labels that group containers. It has no logs, details or other labels.
 - It rejects any argument that it does not expect, and runs `docker` with a fixed path and an empty environment.
 - It refuses to run if a user other than root owns `docker-read.allow` or its folder, or if other users can write to them.
 - sudo does not write a log line for each of its calls.
@@ -186,7 +186,8 @@ The agent records CPU, memory, network and disk I/O for every running Docker con
 - If a cgroup has no memory files, for example on Alpine with OpenRC, the agent adds up the memory of the processes in the container. Disk I/O and the memory limit are then empty.
 - The agent asks the helper for the list of running containers every 30 seconds. A new container shows up within 30 seconds.
 - Containers of one compose service are one group, named `<project>-<service>`. Containers of one Kamal service and role are one group, named `<service>-<role>`. Other containers use their own name. A deploy that replaces a container keeps the same group, so the chart stays one line.
-- The agent sends at most 50 containers, the ones that use the most memory.
+- The agent sends at most 50 containers, the ones that use the most memory. The server keeps at most 100 containers from each report, and cuts names to 256 bytes.
+- The agent lists the containers on its own thread. If Docker stops answering, the agent keeps sending reports with the last list it got.
 
 ## Logs
 

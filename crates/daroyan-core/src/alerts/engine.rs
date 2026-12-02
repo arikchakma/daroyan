@@ -29,7 +29,9 @@ use crate::alerts::rules::{
 };
 use crate::analytics::Analytics;
 use crate::analytics::access::Since;
-use crate::analytics::container_states::{aggregate_container_metric, group_containers};
+use crate::analytics::container_states::{
+    ContainerMeasure, ContainerValue, aggregate_container_values, group_containers,
+};
 use crate::analytics::log_lines::{
     LogMatch, OTLP_SERVER_ID, OTLP_SERVER_NAME, count_logs_by_source,
 };
@@ -389,11 +391,9 @@ impl AlertEngine {
         &self,
         parsed: &ParsedRule,
         now: DateTime<Utc>,
-    ) -> Result<Option<HashMap<String, Vec<(String, f64)>>>> {
-        let column = match parsed.condition {
-            Condition::ContainerCpu { .. } => "cpu",
-            Condition::ContainerMemory { .. } => "mem_used",
-            _ => return Ok(None),
+    ) -> Result<Option<HashMap<String, Vec<ContainerValue>>>> {
+        let Some(rule) = parsed.condition.container_rule() else {
+            return Ok(None);
         };
         let window = parsed.options.window_secs;
         if window == 0 {
@@ -401,9 +401,19 @@ impl AlertEngine {
         }
 
         let since = now.timestamp_millis() - i64::from(window) * 1000;
-        let expression = parsed.options.aggregation.to_sql(column);
+        let aggregation = parsed.options.aggregation;
+        let (value_sql, percent_sql) = match rule.measure {
+            ContainerMeasure::Cpu => (aggregation.to_sql("cpu"), "NULL".to_string()),
+            ContainerMeasure::Memory => (
+                aggregation.to_sql("mem_used"),
+                aggregation.to_sql("mem_used * 100.0 / nullif(mem_limit, 0)"),
+            ),
+        };
 
-        Ok(Some(aggregate_container_metric(&self.analytics, expression, since).await?))
+        Ok(Some(
+            aggregate_container_values(&self.analytics, value_sql, percent_sql, since)
+                .await?,
+        ))
     }
 
     async fn read_check_values(
@@ -537,8 +547,9 @@ impl AlertEngine {
                         .map(Vec::as_slice)
                         .unwrap_or_default(),
                 };
+                let container_rule = parsed.condition.container_rule();
                 let readings = match (&aggregates, &container_values) {
-                    (_, Some(values)) if is_connected => {
+                    (_, Some(values)) if is_connected => container_rule.map(|rule| {
                         let groups = server
                             .report
                             .as_ref()
@@ -549,13 +560,13 @@ impl AlertEngine {
                             .map(Vec::as_slice)
                             .unwrap_or_default();
 
-                        Some(find_container_readings(
-                            &parsed.condition,
+                        find_container_readings(
+                            &rule,
                             &groups,
                             server.mem_total,
                             Some(windowed),
-                        ))
-                    }
+                        )
+                    }),
                     (_, Some(_)) => None,
                     (Some(values), None) if is_connected => {
                         values.get(&server.server.id).map(|value| {

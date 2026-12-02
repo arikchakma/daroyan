@@ -46,6 +46,15 @@ pub enum ContainerSource {
     Kamal,
 }
 
+impl ContainerSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Compose => "compose",
+            Self::Kamal => "kamal",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct TopProcess {

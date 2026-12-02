@@ -14,6 +14,7 @@ import {
   getContainerCount,
   getContainerSeries,
   getStackedTotals,
+  hasOtherContainers,
 } from '~/utils/containers';
 import { formatBytes, formatPercent, getPercent } from '~/utils/format';
 import { METRIC_RANGE_MS } from '~/utils/servers';
@@ -22,23 +23,34 @@ type ContainersSectionProps = {
   serverId: string;
   host: Schemas['Host'];
   range: MetricRange;
+  hasContainers: boolean;
 };
 
 export function ContainersSection(props: ContainersSectionProps) {
-  const { serverId, host, range } = props;
+  const { serverId, host, range, hasContainers } = props;
 
-  const { data, dataUpdatedAt } = useQuery(serverQueries.containers(serverId, range));
+  const { data, dataUpdatedAt } = useQuery({
+    ...serverQueries.containers(serverId, range),
+    enabled: hasContainers,
+  });
   const to = dataUpdatedAt || Date.now();
   const from = to - METRIC_RANGE_MS[range];
 
   const groups = useMemo(() => data?.groups ?? [], [data]);
   const points = useMemo(() => data?.points ?? [], [data]);
   const charted = useMemo(() => getChartedGroups(groups), [groups]);
-  const cpu = useMemo(() => getContainerSeries(points, charted, (point) => point.cpu), [points, charted]);
-  const memory = useMemo(() => getContainerSeries(points, charted, (point) => point.mem_used), [points, charted]);
+  const hasOther = useMemo(() => hasOtherContainers(points, charted), [points, charted]);
+  const cpu = useMemo(
+    () => getContainerSeries(points, charted, hasOther, (point) => point.cpu),
+    [points, charted, hasOther]
+  );
+  const memory = useMemo(
+    () => getContainerSeries(points, charted, hasOther, (point) => point.mem_used),
+    [points, charted, hasOther]
+  );
   const table = useContainersTable({ groups, points, charted, cores: host.cpu_cores });
 
-  if (groups.length === 0) {
+  if (!hasContainers || groups.length === 0) {
     return null;
   }
 

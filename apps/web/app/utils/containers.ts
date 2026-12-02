@@ -1,7 +1,7 @@
 import type { Schemas } from '@daroyan/client';
 
 import type { ChartSeries } from '~/components/servers/metric-chart';
-import { formatBytes, formatPercent } from '~/utils/format';
+import { formatBytes, formatPercent, getPercent } from '~/utils/format';
 import { getSeriesColor } from '~/utils/metrics';
 
 export const CHARTED_CONTAINERS = 4;
@@ -12,7 +12,7 @@ type ContainerGroup = Schemas['ContainerGroup'];
 type ContainerPoint = Schemas['ContainerPoint'];
 
 export function getContainerColor(index: number) {
-  if (index >= CHARTED_CONTAINERS) {
+  if (index < 0 || index >= CHARTED_CONTAINERS) {
     return 'var(--color-chart-other)';
   }
 
@@ -23,9 +23,14 @@ export function getChartedGroups(groups: ContainerGroup[]) {
   return groups.slice(0, CHARTED_CONTAINERS).map((group) => group.group);
 }
 
+export function hasOtherContainers(points: ContainerPoint[], charted: string[]) {
+  return points.some((point) => !charted.includes(point.group));
+}
+
 export function getContainerSeries(
   points: ContainerPoint[],
   charted: string[],
+  hasOther: boolean,
   read: (point: ContainerPoint) => number
 ) {
   const times = [...new Set(points.map((point) => point.at))].sort((left, right) => left - right);
@@ -43,8 +48,8 @@ export function getContainerSeries(
   }
 
   const series: ChartSeries[] = labels
-    .map((label, index) => ({ label, values: lines.get(label) ?? [], color: getContainerColor(index) }))
-    .filter((line) => line.label !== OTHER_CONTAINERS || line.values.some((value) => value > 0));
+    .filter((label) => label !== OTHER_CONTAINERS || hasOther)
+    .map((label) => ({ label, values: lines.get(label) ?? [], color: getContainerColor(charted.indexOf(label)) }));
 
   return { times, series };
 }
@@ -57,12 +62,17 @@ export function getStackedTotals(series: ChartSeries[]) {
   );
 }
 
-export function getGroupValues(
-  points: ContainerPoint[],
-  group: string,
-  read: (point: ContainerPoint) => number
-) {
-  return points.filter((point) => point.group === group).map(read);
+export function getGroupValues(points: ContainerPoint[]) {
+  const values = new Map<string, { cpu: number[]; memory: number[] }>();
+
+  for (const point of points) {
+    const group = values.get(point.group) ?? { cpu: [], memory: [] };
+    group.cpu.push(point.cpu);
+    group.memory.push(point.mem_used);
+    values.set(point.group, group);
+  }
+
+  return values;
 }
 
 export function getContainerSourceLabel(source: ContainerGroup['source']) {
@@ -95,7 +105,7 @@ export function getMemoryLimitLabel(group: ContainerGroup) {
     return 'No limit';
   }
 
-  const percent = formatPercent((group.mem_used / group.mem_limit) * 100);
+  const percent = formatPercent(getPercent(group.mem_used, group.mem_limit));
 
   return `${percent} of ${formatBytes(group.mem_limit)}`;
 }

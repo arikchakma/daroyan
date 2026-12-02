@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::analytics::Analytics;
+use crate::analytics::container_states::limit_containers;
 use crate::db::Database;
 use crate::db::ids::ServerId;
 use crate::db::queries::servers::ServerReport;
@@ -25,8 +26,9 @@ pub async fn save_report(
     database: &Database,
     analytics: &Analytics,
     server_id: &ServerId,
-    report: Report,
+    mut report: Report,
 ) -> Result<()> {
+    limit_containers(&mut report.containers);
     analytics.buffer_report(server_id.as_str(), &report);
 
     let host = report.host.as_ref();

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use chrono::Utc;
 use daroyan_protocol::host::Host;
@@ -100,6 +100,13 @@ pub async fn backtest_rule(
         ));
     }
 
+    let container_samples = match condition.container_rule() {
+        Some(_) => {
+            Some(list_container_samples(analytics, since, CONTAINER_BUCKET_MS).await?)
+        }
+        None => None,
+    };
+
     let mut hits = Vec::new();
     for server in &servers {
         let labels: Vec<String> =
@@ -125,38 +132,27 @@ pub async fn backtest_rule(
             }
             continue;
         }
-        if let (Some(name), Some(above)) =
-            (condition.container_name(), condition.critical())
+        if let (Some(rule), Some(above)) =
+            (condition.container_rule(), condition.critical())
         {
-            let is_memory = matches!(condition, Condition::ContainerMemory { .. });
-            let mut groups: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
-
-            for sample in
-                list_container_samples(analytics, &server.id, since, CONTAINER_BUCKET_MS)
-                    .await?
-            {
-                if name.is_some_and(|name| name != sample.group) {
-                    continue;
-                }
-
-                let value = if is_memory {
-                    let limit = sample.mem_limit.unwrap_or(mem_total);
-                    if limit == 0 {
-                        continue;
-                    }
-                    sample.mem_used * 100.0 / limit as f64
-                } else {
-                    sample.cpu
-                };
-                groups
-                    .entry(sample.group)
-                    .or_default()
-                    .push(Sample { at: sample.at, value });
-            }
+            let groups = container_samples
+                .as_ref()
+                .and_then(|samples| samples.get(&server.id))
+                .into_iter()
+                .flatten()
+                .filter(|(group, _)| rule.includes(group));
 
             for (group, samples) in groups {
+                let samples: Vec<Sample> = samples
+                    .iter()
+                    .filter_map(|sample| {
+                        let value = sample.percent(rule.measure, mem_total)?;
+                        Some(Sample { at: sample.at, value })
+                    })
+                    .collect();
+
                 for (at, peak) in find_runs(&samples, above, for_ms) {
-                    hits.push(make_hit(&group, format_rate(peak), at));
+                    hits.push(make_hit(group, format_rate(peak), at));
                 }
             }
             continue;

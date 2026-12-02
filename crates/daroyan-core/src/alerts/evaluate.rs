@@ -1,10 +1,14 @@
+use std::collections::HashSet;
+
 use daroyan_protocol::report::ContainerCount;
 
 use crate::alerts::rules::{
-    Condition, LogGroup, TraceMeasure, TraceRule, format_duration, format_ms,
-    make_trace_subject,
+    Condition, ContainerRule, LogGroup, TraceMeasure, TraceRule, format_duration,
+    format_ms, make_trace_subject,
 };
-use crate::analytics::container_states::{ContainerGroup, group_containers};
+use crate::analytics::container_states::{
+    ContainerGroup, ContainerValue, group_containers,
+};
 use crate::analytics::metrics::query::{MetricMeasure, format_metric_value};
 use crate::analytics::spans::SpanStat;
 use crate::servers::report::LastReport;
@@ -152,53 +156,43 @@ pub fn find_readings(
             .filter(|(port, _)| !port.open)
             .map(|(_, label)| make_reading(&label, 1.0, "Closed".to_string()))
             .collect(),
-        Condition::ContainerCpu { .. } | Condition::ContainerMemory { .. } => {
-            let groups = group_containers(&report.containers);
-            find_container_readings(condition, &groups, server.mem_total, None)
-        }
+        Condition::ContainerCpu { .. } | Condition::ContainerMemory { .. } => condition
+            .container_rule()
+            .map(|rule| {
+                let groups = group_containers(&report.containers);
+                find_container_readings(&rule, &groups, server.mem_total, None)
+            })
+            .unwrap_or_default(),
         _ => Vec::new(),
     };
     Some(readings)
 }
 
 pub fn find_container_readings(
-    condition: &Condition,
+    rule: &ContainerRule,
     groups: &[ContainerGroup],
     mem_total: u64,
-    windowed: Option<&[(String, f64)]>,
+    windowed: Option<&[ContainerValue]>,
 ) -> Vec<Reading> {
-    let Some(name) = condition.container_name() else {
-        return Vec::new();
-    };
-    let is_memory = matches!(condition, Condition::ContainerMemory { .. });
-
-    let values: Vec<(String, f64)> = match windowed {
-        Some(values) => values.to_vec(),
-        None => groups
-            .iter()
-            .map(|group| {
-                let value = if is_memory { group.mem_used as f64 } else { group.cpu };
-                (group.group.clone(), value)
-            })
-            .collect(),
+    let current: HashSet<&str> =
+        groups.iter().map(|group| group.group.as_str()).collect();
+    let latest: Vec<ContainerValue>;
+    let values = match windowed {
+        Some(values) => values,
+        None => {
+            latest = groups.iter().map(|group| group.value(rule.measure)).collect();
+            &latest
+        }
     };
 
     values
-        .into_iter()
-        .filter(|(group, _)| name.is_none_or(|name| group == name))
-        .filter_map(|(group, value)| {
-            let value = if is_memory {
-                let limit = groups
-                    .iter()
-                    .find(|known| known.group == group)
-                    .and_then(|known| known.mem_limit)
-                    .unwrap_or(mem_total);
-                (limit > 0).then(|| value * 100.0 / limit as f64)?
-            } else {
-                value
-            };
-
-            Some(make_reading(&group, value, format_rate(value)))
+        .iter()
+        .filter(|value| {
+            current.contains(value.group.as_str()) && rule.includes(&value.group)
+        })
+        .filter_map(|value| {
+            let percent = value.percent(rule.measure, mem_total)?;
+            Some(make_reading(&value.group, percent, format_rate(percent)))
         })
         .collect()
 }
@@ -494,10 +488,26 @@ mod tests {
         );
 
         let groups = group_containers(&report.containers);
-        let windowed = [("demo-api-web".to_string(), 95.0)];
+        let windowed = [
+            ContainerValue {
+                group: "demo-api-web".to_string(),
+                value: 190.0,
+                limit_percent: Some(95.0),
+            },
+            ContainerValue {
+                group: "gone".to_string(),
+                value: 190.0,
+                limit_percent: Some(99.0),
+            },
+        ];
         let memory = Condition::ContainerMemory { above: 50.0, name: None };
         assert_eq!(
-            find_container_readings(&memory, &groups, 200, Some(&windowed)),
+            find_container_readings(
+                &memory.container_rule().unwrap(),
+                &groups,
+                200,
+                Some(&windowed)
+            ),
             [make_reading("demo-api-web", 95.0, "95%".to_string())]
         );
     }

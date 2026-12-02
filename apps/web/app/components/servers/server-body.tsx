@@ -86,7 +86,14 @@ export function ServerBody(props: ServerBodyProps) {
           <MetricsSection serverId={server.id} host={host} report={report} range={range} onRangeChange={setRange} />
         )}
         {report && <ProcessesSection serverId={server.id} processes={report.processes} />}
-        {host && <ContainersSection serverId={server.id} host={host} range={range} />}
+        {host && (
+          <ContainersSection
+            serverId={server.id}
+            host={host}
+            range={range}
+            hasContainers={(report?.containers?.length ?? 0) > 0}
+          />
+        )}
         {report && <FilesystemsSection disks={report.state.disks} />}
         {report && <PortsSection ports={report.ports} />}
         {report && <AccessSection serverId={server.id} />}

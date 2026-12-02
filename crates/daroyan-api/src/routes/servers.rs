@@ -252,8 +252,10 @@ async fn get_server_containers(
         .and_then(|report| LastReport::deserialize(report).ok())
         .map(|report| group_containers(&report.containers))
         .unwrap_or_default();
+    let names = groups.iter().map(|group| group.group.clone()).collect();
     let points =
-        list_container_points(&state.analytics, &server_id, from_ms, bucket_ms).await?;
+        list_container_points(&state.analytics, &server_id, names, from_ms, bucket_ms)
+            .await?;
 
     Ok(Json(ServerContainersView { bucket_ms, groups, points }))
 }

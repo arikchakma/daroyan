@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use daroyan_protocol::report::{ContainerSource, ContainerStats};
@@ -17,7 +19,7 @@ const MAX_REPORTED: usize = 50;
 const SHORT_ID: usize = 12;
 const NO_LIMIT: u64 = 1 << 62;
 
-#[derive(Deserialize, Debug, Default, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 struct Running {
     id: String,
     name: String,
@@ -78,12 +80,20 @@ struct Sample {
 }
 
 #[derive(Default)]
-pub struct ContainerStatsReader {
+struct Listing {
     running: Vec<Running>,
-    listed_at: Option<Instant>,
+    version: u64,
+}
+
+type SharedListing = Arc<Mutex<Listing>>;
+
+#[derive(Default)]
+pub struct ContainerStatsReader {
+    listing: Option<SharedListing>,
+    version: u64,
+    running: Vec<Running>,
     cgroups: HashMap<String, Cgroup>,
     samples: HashMap<String, Sample>,
-    has_failed: bool,
 }
 
 impl ContainerStatsReader {
@@ -92,7 +102,7 @@ impl ContainerStatsReader {
             return Vec::new();
         }
 
-        self.refresh_running();
+        self.take_listing();
 
         let cpus = system.cpus().len().max(1) as f64;
         let now = Instant::now();
@@ -103,24 +113,21 @@ impl ContainerStatsReader {
             let Some(cgroup) = self.cgroups.get(&running.id) else {
                 continue;
             };
-            let Some(counters) = read_counters(cgroup, running.has_own_network()) else {
+            let Some(counters) = read_counters(cgroup, running) else {
                 continue;
             };
 
-            if let Some(previous) = self.samples.get(&running.id) {
+            let measured = self.samples.get(&running.id).and_then(|previous| {
                 let elapsed = now.duration_since(previous.at).as_secs_f64();
-                if elapsed > 0.0 {
-                    stats.push(build_stats(
-                        running,
-                        cgroup,
-                        system,
-                        &previous.counters,
-                        &counters,
-                        elapsed,
-                        cpus,
-                    ));
-                }
-            }
+                let usage = Usage {
+                    previous: &previous.counters,
+                    current: &counters,
+                    elapsed,
+                };
+
+                build_stats(running, cgroup, system, &usage, cpus)
+            });
+            stats.extend(measured);
 
             samples.insert(running.id.clone(), Sample { at: now, counters });
         }
@@ -132,34 +139,64 @@ impl ContainerStatsReader {
         stats
     }
 
-    fn refresh_running(&mut self) {
-        if self.listed_at.is_some_and(|at| at.elapsed() < LIST_INTERVAL) {
+    fn take_listing(&mut self) {
+        let listing = self.listing.get_or_insert_with(start_listing);
+        let listing = listing.lock().unwrap_or_else(PoisonError::into_inner);
+        if listing.version == self.version {
             return;
         }
 
-        self.listed_at = Some(Instant::now());
-        match docker_read::run(&DockerRead::Running) {
-            Ok(output) => {
-                self.running = parse_running(&output);
-                self.cgroups = self
-                    .running
-                    .iter()
-                    .filter_map(|running| {
-                        find_cgroup(Path::new(CGROUP_ROOT), &running.id)
-                            .map(|cgroup| (running.id.clone(), cgroup))
-                    })
-                    .collect();
-                self.has_failed = false;
-            }
-            Err(error) if self.has_failed => {
-                debug!("could not list running containers: {error:#}");
-            }
-            Err(error) => {
-                warn!("could not list running containers: {error:#}");
-                self.has_failed = true;
-            }
-        }
+        self.version = listing.version;
+        self.running = listing.running.clone();
+        drop(listing);
+
+        self.cgroups = self
+            .running
+            .iter()
+            .filter_map(|running| {
+                find_cgroup(Path::new(CGROUP_ROOT), &running.id)
+                    .map(|cgroup| (running.id.clone(), cgroup))
+            })
+            .collect();
     }
+}
+
+fn start_listing() -> SharedListing {
+    let listing = SharedListing::default();
+    let shared = Arc::clone(&listing);
+
+    let spawned =
+        thread::Builder::new()
+            .name("container-list".to_string())
+            .spawn(move || {
+                let mut has_failed = false;
+
+                loop {
+                    match docker_read::run(&DockerRead::Running) {
+                        Ok(output) => {
+                            let mut listing =
+                                shared.lock().unwrap_or_else(PoisonError::into_inner);
+                            listing.running = parse_running(&output);
+                            listing.version += 1;
+                            has_failed = false;
+                        }
+                        Err(error) if has_failed => {
+                            debug!("could not list running containers: {error:#}");
+                        }
+                        Err(error) => {
+                            warn!("could not list running containers: {error:#}");
+                            has_failed = true;
+                        }
+                    }
+
+                    thread::sleep(LIST_INTERVAL);
+                }
+            });
+    if let Err(error) = spawned {
+        warn!("could not start the container list thread: {error}");
+    }
+
+    listing
 }
 
 fn parse_running(output: &str) -> Vec<Running> {
@@ -202,7 +239,7 @@ fn find_cgroup(root: &Path, id: &str) -> Option<Cgroup> {
     })
 }
 
-fn read_counters(cgroup: &Cgroup, has_own_network: bool) -> Option<Counters> {
+fn read_counters(cgroup: &Cgroup, running: &Running) -> Option<Counters> {
     let (cpu_usec, io) = match cgroup {
         Cgroup::Unified(path) => (
             read_cpu_stat(&read_text(&path.join("cpu.stat"))?)?,
@@ -219,29 +256,45 @@ fn read_counters(cgroup: &Cgroup, has_own_network: bool) -> Option<Counters> {
         ),
     };
 
-    let net = has_own_network
+    let net = running
+        .has_own_network()
         .then(|| first_pid(cgroup))
         .flatten()
-        .and_then(|pid| {
-            read_text(&Path::new("/proc").join(pid.to_string()).join("net/dev"))
-        })
-        .map(|text| read_net_dev(&text));
+        .and_then(|pid| read_container_net(pid, &running.id));
 
     Some(Counters { cpu_usec, net, io })
+}
+
+fn read_container_net(pid: u32, id: &str) -> Option<(u64, u64)> {
+    let process = Path::new("/proc").join(pid.to_string());
+    let net = read_net_dev(&read_text(&process.join("net/dev"))?);
+
+    read_text(&process.join("cgroup"))
+        .filter(|cgroup| cgroup.contains(id))
+        .map(|_| net)
+}
+
+struct Usage<'a> {
+    previous: &'a Counters,
+    current: &'a Counters,
+    elapsed: f64,
 }
 
 fn build_stats(
     running: &Running,
     cgroup: &Cgroup,
     system: &System,
-    previous: &Counters,
-    current: &Counters,
-    elapsed: f64,
+    usage: &Usage,
     cpus: f64,
-) -> ContainerStats {
+) -> Option<ContainerStats> {
+    let Usage { previous, current, elapsed } = *usage;
+    if elapsed <= 0.0 {
+        return None;
+    }
+
+    let cpu_usec = current.cpu_usec.checked_sub(previous.cpu_usec)? as f64;
     let (group, source) = running.group();
     let (mem_used, mem_limit) = read_memory(cgroup, system);
-    let cpu_usec = current.cpu_usec.saturating_sub(previous.cpu_usec) as f64;
     let rate = |old: u64, new: u64| {
         new.checked_sub(old)
             .map(|delta| (delta as f64 / elapsed).round() as u64)
@@ -253,7 +306,7 @@ fn build_stats(
     let (net_in_speed, net_out_speed) = pair(previous.net, current.net);
     let (read_speed, write_speed) = pair(previous.io, current.io);
 
-    ContainerStats {
+    Some(ContainerStats {
         id: running.id.chars().take(SHORT_ID).collect(),
         name: running.name.clone(),
         group,
@@ -265,7 +318,7 @@ fn build_stats(
         net_out_speed,
         read_speed,
         write_speed,
-    }
+    })
 }
 
 fn read_memory(cgroup: &Cgroup, system: &System) -> (u64, Option<u64>) {
@@ -309,20 +362,24 @@ fn sum_process_memory(cgroup: &Cgroup, system: &System) -> u64 {
 }
 
 fn first_pid(cgroup: &Cgroup) -> Option<u32> {
-    list_pids(cgroup).first().copied()
+    read_procs(cgroup)?.lines().find_map(|line| line.trim().parse().ok())
 }
 
 fn list_pids(cgroup: &Cgroup) -> Vec<u32> {
+    read_procs(cgroup)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect()
+}
+
+fn read_procs(cgroup: &Cgroup) -> Option<String> {
     let path = match cgroup {
         Cgroup::Unified(path) => path,
         Cgroup::Legacy { cpu, .. } => cpu,
     };
 
     read_text(&path.join("cgroup.procs"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| line.trim().parse().ok())
-        .collect()
 }
 
 fn read_text(path: &Path) -> Option<String> {
@@ -381,12 +438,11 @@ fn read_net_dev(text: &str) -> (u64, u64) {
                 return None;
             }
 
-            let fields: Vec<u64> = counters
-                .split_whitespace()
-                .filter_map(|field| field.parse().ok())
-                .collect();
+            let mut fields = counters.split_whitespace();
+            let received = fields.next()?.parse::<u64>().ok()?;
+            let sent = fields.nth(7)?.parse::<u64>().ok()?;
 
-            Some((*fields.first()?, *fields.get(8)?))
+            Some((received, sent))
         })
         .fold((0, 0), |(rx, tx), (line_rx, line_tx)| {
             (rx.saturating_add(line_rx), tx.saturating_add(line_tx))
@@ -489,7 +545,12 @@ mod tests {
             }
         );
 
-        let counters = read_counters(&cgroup, false).unwrap();
+        let running = Running {
+            id: ID.to_string(),
+            network_mode: Some("host".to_string()),
+            ..Running::default()
+        };
+        let counters = read_counters(&cgroup, &running).unwrap();
         assert_eq!(counters.cpu_usec, 5_000_000);
         assert_eq!(counters.io, Some((4096, 1024)));
         assert_eq!(counters.net, None);
@@ -544,20 +605,25 @@ mod tests {
             net: Some((1100, 50)),
             io: None,
         };
-        let stats = build_stats(
-            &running,
-            &cgroup,
-            &System::new(),
-            &previous,
-            &current,
-            10.0,
-            4.0,
-        );
+        let usage = Usage {
+            previous: &previous,
+            current: &current,
+            elapsed: 10.0,
+        };
+        let stats = build_stats(&running, &cgroup, &System::new(), &usage, 4.0).unwrap();
 
         assert_eq!(stats.id, "02c66ff6ee26");
         assert!((stats.cpu - 5.0).abs() < 0.001);
         assert_eq!(stats.net_in_speed, Some(100));
         assert_eq!(stats.net_out_speed, None);
         assert_eq!(stats.read_speed, None);
+
+        let restarted = Counters { cpu_usec: 2_000, net: None, io: None };
+        let usage = Usage {
+            previous: &current,
+            current: &restarted,
+            elapsed: 10.0,
+        };
+        assert!(build_stats(&running, &cgroup, &System::new(), &usage, 4.0).is_none());
     }
 }

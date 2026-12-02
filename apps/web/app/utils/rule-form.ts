@@ -426,6 +426,7 @@ export function changeKind(form: RuleFormState, next: ConditionKind): Partial<Ru
     warning: '',
     isWarningOpen: false,
     recovery: '',
+    subjectName: '',
     aggregation: next === 'response_time' || next === 'first_byte' ? 'p95' : 'avg',
     ...(isLoginKind(next) ? { forSecs: 0 } : {}),
   };
