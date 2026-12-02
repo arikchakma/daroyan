@@ -131,6 +131,7 @@ pub fn append_disks(conn: &Connection, rows: &[DiskRow]) -> duckdb::Result<()> {
         return Ok(());
     }
 
+    let ingested_at = Utc::now().timestamp_millis();
     let mut appender = conn.appender("disk_states")?;
     for row in rows {
         appender.append_row(params![
@@ -140,6 +141,7 @@ pub fn append_disks(conn: &Connection, rows: &[DiskRow]) -> duckdb::Result<()> {
             row.filesystem,
             row.disk_total,
             row.disk_used,
+            ingested_at,
         ])?;
     }
 
@@ -228,6 +230,7 @@ pub async fn list_disk_growth(
 }
 
 pub fn append_states(conn: &Connection, rows: &[StateRow]) -> duckdb::Result<()> {
+    let ingested_at = Utc::now().timestamp_millis();
     let mut appender = conn.appender("server_states")?;
     for row in rows {
         appender.append_row(params![
@@ -251,6 +254,7 @@ pub fn append_states(conn: &Connection, rows: &[StateRow]) -> duckdb::Result<()>
             row.net_out_speed,
             row.net_in_transfer,
             row.net_out_transfer,
+            ingested_at,
         ])?;
     }
     appender.flush()

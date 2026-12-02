@@ -120,7 +120,6 @@ async fn open_test_state(dir: &Path, metrics: MetricSettings) -> AppState {
         log_retention_days: 7,
         otlp_log_budget: 4 * 1024,
         metrics,
-        backup_dir: None,
         duckdb_max_bytes: None,
         duckdb_max_memory_bytes: 512 * 1024 * 1024,
         archive: None,

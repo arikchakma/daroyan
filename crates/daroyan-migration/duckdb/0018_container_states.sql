@@ -4,5 +4,6 @@ CREATE TABLE container_states (
     container_group VARCHAR NOT NULL,
     cpu DOUBLE NOT NULL,
     mem_used UBIGINT NOT NULL,
-    mem_limit UBIGINT
+    mem_limit UBIGINT,
+    ingested_at BIGINT
 )

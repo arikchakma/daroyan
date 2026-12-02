@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
+use chrono::Utc;
 use daroyan_protocol::report::{ContainerSource, ContainerStats};
 use duckdb::types::Value as SqlValue;
 use duckdb::{Connection, params, params_from_iter};
@@ -177,6 +178,7 @@ pub fn append_containers(conn: &Connection, rows: &[ContainerRow]) -> duckdb::Re
         return Ok(());
     }
 
+    let ingested_at = Utc::now().timestamp_millis();
     let mut appender = conn.appender("container_states")?;
     for row in rows {
         let group = &row.group;
@@ -187,6 +189,7 @@ pub fn append_containers(conn: &Connection, rows: &[ContainerRow]) -> duckdb::Re
             group.cpu,
             group.mem_used,
             group.mem_limit,
+            ingested_at,
         ])?;
     }
 
@@ -352,7 +355,7 @@ mod tests {
         analytics
             .run(|conn| {
                 conn.execute_batch(include_str!(
-                    "../../../daroyan-migration/duckdb/0017_container_states.sql"
+                    "../../../daroyan-migration/duckdb/0018_container_states.sql"
                 ))?;
                 let mut rows = to_container_rows(
                     "srv_1",

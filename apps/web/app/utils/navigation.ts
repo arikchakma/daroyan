@@ -57,5 +57,4 @@ export const SETTINGS_ITEMS: NavItem[] = [
   { label: 'Agents', icon: 'server', path: '/settings/agents' },
   { label: 'Telemetry', icon: 'layers', path: '/settings/telemetry' },
   { label: 'MCP', icon: 'bot', path: '/settings/mcp' },
-  { label: 'Backups', icon: 'database', path: '/settings/backups' },
 ];
