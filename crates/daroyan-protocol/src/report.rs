@@ -22,19 +22,13 @@ pub struct ContainerStats {
     pub id: String,
     pub name: String,
     pub group: String,
-    #[serde(default)]
     pub source: Option<ContainerSource>,
     pub cpu: f32,
     pub mem_used: u64,
-    #[serde(default)]
     pub mem_limit: Option<u64>,
-    #[serde(default)]
     pub net_in_speed: Option<u64>,
-    #[serde(default)]
     pub net_out_speed: Option<u64>,
-    #[serde(default)]
     pub read_speed: Option<u64>,
-    #[serde(default)]
     pub write_speed: Option<u64>,
 }
 
@@ -44,15 +38,6 @@ pub struct ContainerStats {
 pub enum ContainerSource {
     Compose,
     Kamal,
-}
-
-impl ContainerSource {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Compose => "compose",
-            Self::Kamal => "kamal",
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

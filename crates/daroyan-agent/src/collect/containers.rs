@@ -21,18 +21,14 @@ const SHORT_ID: usize = 12;
 const NO_LIMIT: u64 = 1 << 62;
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
 struct Running {
     id: String,
     name: String,
-    #[serde(default)]
     network_mode: Option<String>,
-    #[serde(default)]
     project: String,
-    #[serde(default)]
     service: String,
-    #[serde(default)]
     kamal_service: String,
-    #[serde(default)]
     kamal_role: String,
 }
 
@@ -256,7 +252,7 @@ fn find_cgroup(root: &Path, id: &str) -> Option<Cgroup> {
 fn read_counters(cgroup: &Cgroup, running: &Running) -> Option<Counters> {
     let (cpu_usec, io) = match cgroup {
         Cgroup::Unified(path) => (
-            read_cpu_stat(&read_text(&path.join("cpu.stat"))?)?,
+            read_stat_value(&read_text(&path.join("cpu.stat"))?, "usage_usec")?,
             read_text(&path.join("io.stat")).map(|text| read_io_stat(&text)),
         ),
         Cgroup::Legacy { cpu, blkio, .. } => (
@@ -272,7 +268,7 @@ fn read_counters(cgroup: &Cgroup, running: &Running) -> Option<Counters> {
 
     let net = running
         .has_own_network()
-        .then(|| first_pid(cgroup))
+        .then(|| list_pids(cgroup).first().copied())
         .flatten()
         .and_then(|pid| read_container_net(pid, &running.id));
 
@@ -375,25 +371,17 @@ fn sum_process_memory(cgroup: &Cgroup, system: &System) -> u64 {
         .sum()
 }
 
-fn first_pid(cgroup: &Cgroup) -> Option<u32> {
-    read_procs(cgroup)?.lines().find_map(|line| line.trim().parse().ok())
-}
-
 fn list_pids(cgroup: &Cgroup) -> Vec<u32> {
-    read_procs(cgroup)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| line.trim().parse().ok())
-        .collect()
-}
-
-fn read_procs(cgroup: &Cgroup) -> Option<String> {
     let path = match cgroup {
         Cgroup::Unified(path) => path,
         Cgroup::Legacy { cpu, .. } => cpu,
     };
 
     read_text(&path.join("cgroup.procs"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect()
 }
 
 fn read_text(path: &Path) -> Option<String> {
@@ -409,10 +397,6 @@ fn read_stat_value(text: &str, key: &str) -> Option<u64> {
         let (name, value) = line.split_once(' ')?;
         (name == key).then(|| value.trim().parse().ok()).flatten()
     })
-}
-
-fn read_cpu_stat(text: &str) -> Option<u64> {
-    read_stat_value(text, "usage_usec")
 }
 
 fn read_io_stat(text: &str) -> (u64, u64) {
@@ -497,7 +481,10 @@ mod tests {
     #[test]
     fn reads_cgroup_v2_and_v1_files() {
         assert_eq!(
-            read_cpu_stat("usage_usec 9270086\nuser_usec 9254991\nsystem_usec 15094\n"),
+            read_stat_value(
+                "usage_usec 9270086\nuser_usec 9254991\nsystem_usec 15094\n",
+                "usage_usec"
+            ),
             Some(9_270_086)
         );
         assert_eq!(
@@ -510,10 +497,6 @@ mod tests {
         assert_eq!(
             read_blkio("8:0 Read 300\n8:0 Write 50\n8:0 Total 350\nTotal 350\n"),
             (300, 50)
-        );
-        assert_eq!(
-            read_stat_value("file 4096\ninactive_file 1024\n", "inactive_file"),
-            Some(1024)
         );
     }
 

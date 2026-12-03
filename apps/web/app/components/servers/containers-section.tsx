@@ -14,7 +14,6 @@ import {
   getContainerCount,
   getContainerSeries,
   getStackedTotals,
-  hasOtherContainers,
 } from '~/utils/containers';
 import { formatBytes, formatPercent, getPercent } from '~/utils/format';
 import { readMetricRange } from '~/utils/metrics';
@@ -39,14 +38,13 @@ export function ContainersSection(props: ContainersSectionProps) {
   const groups = useMemo(() => data?.groups ?? [], [data]);
   const points = useMemo(() => data?.points ?? [], [data]);
   const charted = useMemo(() => getChartedGroups(groups), [groups]);
-  const hasOther = useMemo(() => hasOtherContainers(points, charted), [points, charted]);
   const cpu = useMemo(
-    () => getContainerSeries(points, charted, hasOther, (point) => point.cpu),
-    [points, charted, hasOther]
+    () => getContainerSeries(points, charted, (point) => point.cpu),
+    [points, charted]
   );
   const memory = useMemo(
-    () => getContainerSeries(points, charted, hasOther, (point) => point.mem_used),
-    [points, charted, hasOther]
+    () => getContainerSeries(points, charted, (point) => point.mem_used),
+    [points, charted]
   );
   const table = useContainersTable({ groups, points, charted, cores: host.cpu_cores });
 

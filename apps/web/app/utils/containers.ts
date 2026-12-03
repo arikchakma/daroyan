@@ -5,7 +5,7 @@ import { formatBytes, formatPercent, getPercent } from '~/utils/format';
 import { getSeriesColor } from '~/utils/metrics';
 
 export const CHARTED_CONTAINERS = 4;
-export const OTHER_CONTAINERS = 'Other';
+const OTHER_CONTAINERS = 'Other';
 const SHOWN_NAMES = 2;
 
 type ContainerGroup = Schemas['ContainerGroup'];
@@ -23,10 +23,6 @@ export function getChartedGroups(groups: ContainerGroup[]) {
   return groups.slice(0, CHARTED_CONTAINERS).map((group) => group.group);
 }
 
-export function hasOtherContainers(points: ContainerPoint[], charted: string[]) {
-  return points.some((point) => !charted.includes(point.group));
-}
-
 function getTimes(points: ContainerPoint[]) {
   return [...new Set(points.map((point) => point.at))].sort((left, right) => left - right);
 }
@@ -34,9 +30,9 @@ function getTimes(points: ContainerPoint[]) {
 export function getContainerSeries(
   points: ContainerPoint[],
   charted: string[],
-  hasOther: boolean,
   read: (point: ContainerPoint) => number
 ) {
+  const hasOther = points.some((point) => !charted.includes(point.group));
   const times = getTimes(points);
   const positions = new Map(times.map((at, index) => [at, index]));
   const labels = [...charted, OTHER_CONTAINERS];
