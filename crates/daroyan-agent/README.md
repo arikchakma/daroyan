@@ -33,6 +33,7 @@ The script creates the `daroyan` user, writes `/etc/daroyan/agent.yml` once (a r
 
 - It reads the container list, the container state, the logs and the container events. It does not read environment variables or command lines, because these often contain passwords and keys.
 - It accepts only the containers of the `docker` entries in `agent.yml`. `daroyan grants` writes these entries to `/etc/daroyan/docker-read.allow` on every start, so the helper does not read `agent.yml`. The `daroyan` user cannot read the logs or details of other containers.
+- It also lists all running containers for container stats, also when `agent.yml` has no `docker` entries. For each container, the list has only the ID, the name, the network mode, and the compose and Kamal labels that group containers. It has no logs, details or other labels.
 - It rejects any argument that it does not expect, and runs `docker` with a fixed path and an empty environment.
 - It refuses to run if a user other than root owns `docker-read.allow` or its folder, or if other users can write to them.
 - sudo does not write a log line for each of its calls.
@@ -175,6 +176,18 @@ processes:
 - If the entry has `restart` and stays degraded for 30 seconds, the agent restarts stopped containers that use the same image as the running ones, up to `min_running`. It does not touch the running ones, and it does not start an old blue-green color. Each try counts as one of the `attempts`. If no such container exists, the agent does nothing and does not use an attempt.
 
 Without `min_running`, one running container is enough. For a blue-green deploy, set `min_running` to the number of containers in one color, not in both.
+
+### Container stats
+
+The agent records CPU, memory, network and disk I/O for every running Docker container, also the containers that are not in `processes`. The server page shows them in the Containers section. It needs Docker and the `daroyan-docker-read` helper, and no other setting.
+
+- Every 10 seconds, the agent reads the cgroup files of each container: `cpu.stat`, `memory.current`, `memory.stat`, `memory.max` and `io.stat`, or the cgroup v1 files on older systems. These files do not need root. The network comes from `/proc/<pid>/net/dev` of a process in the container. A container on the host network has no network numbers, because they would be the numbers of the whole server.
+- CPU is a share of the whole server, so the containers add up to the server's CPU. Memory is the used memory without the file cache that the kernel can free, the same as `docker stats`.
+- If a cgroup has no memory files, for example on Alpine with OpenRC, the agent adds up the memory of the processes in the container. Disk I/O and the memory limit are then empty.
+- The agent asks the helper for the list of running containers every 30 seconds. A new container shows up within 30 seconds. If the list fails, for example because `daroyan grants` did not run, the agent waits longer after each failure, up to 16 minutes.
+- Containers of one compose service are one group, named `<project>-<service>`. Containers of one Kamal service and role are one group, named `<service>-<role>`. Other containers use their own name. A deploy that replaces a container keeps the same group, so the chart stays one line.
+- The agent sends at most 50 containers, the ones that use the most memory. The server keeps at most 100 containers from each report, and cuts names to 256 bytes.
+- The agent lists the containers on its own thread. If Docker stops answering, the agent keeps sending reports with the last list it got.
 
 ## Logs
 

@@ -7,6 +7,7 @@ import { formatPercent, getPercent } from '~/utils/format';
 type ServerItem = Schemas['ServerItem'];
 
 export const CRITICAL_PERCENT = 90;
+
 const WARNING_PERCENT = 75;
 
 export function isServerLive(server: ServerItem) {

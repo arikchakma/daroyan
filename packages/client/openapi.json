@@ -2347,6 +2347,41 @@
         }
       }
     },
+    "/v1/servers/{server_id}/containers": {
+      "get": {
+        "operationId": "get_server_containers",
+        "parameters": [
+          {
+            "name": "server_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "description": "1h, 6h, 24h, 7d or 30d",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerContainers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/servers/{server_id}/events": {
       "get": {
         "operationId": "list_server_events",
@@ -3807,6 +3842,56 @@
           {
             "type": "object",
             "required": [
+              "above",
+              "kind"
+            ],
+            "properties": {
+              "above": {
+                "type": "number",
+                "format": "double"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "container_cpu"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "above",
+              "kind"
+            ],
+            "properties": {
+              "above": {
+                "type": "number",
+                "format": "double"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "container_memory"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
               "level",
               "count",
               "within_secs",
@@ -4227,6 +4312,198 @@
           "running": {
             "type": "integer",
             "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ContainerGroup": {
+        "type": "object",
+        "required": [
+          "group",
+          "names",
+          "cpu",
+          "mem_used"
+        ],
+        "properties": {
+          "cpu": {
+            "type": "number",
+            "format": "double"
+          },
+          "group": {
+            "type": "string"
+          },
+          "mem_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "net_in_speed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "net_out_speed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "read_speed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContainerSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "write_speed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "ContainerPoint": {
+        "type": "object",
+        "required": [
+          "at",
+          "group",
+          "cpu",
+          "mem_used"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu": {
+            "type": "number",
+            "format": "double"
+          },
+          "group": {
+            "type": "string"
+          },
+          "mem_used": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "ContainerSource": {
+        "type": "string",
+        "enum": [
+          "compose",
+          "kamal"
+        ]
+      },
+      "ContainerStats": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "group",
+          "cpu",
+          "mem_used"
+        ],
+        "properties": {
+          "cpu": {
+            "type": "number",
+            "format": "float"
+          },
+          "group": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mem_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "net_in_speed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "net_out_speed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "read_speed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContainerSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "write_speed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
             "minimum": 0
           }
         }
@@ -6100,6 +6377,12 @@
           "ports"
         ],
         "properties": {
+          "containers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainerStats"
+            }
+          },
           "ports": {
             "type": "array",
             "items": {
@@ -7594,6 +7877,32 @@
             }
           }
         ]
+      },
+      "ServerContainers": {
+        "type": "object",
+        "required": [
+          "bucket_ms",
+          "groups",
+          "points"
+        ],
+        "properties": {
+          "bucket_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainerGroup"
+            }
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainerPoint"
+            }
+          }
+        }
       },
       "ServerDetail": {
         "type": "object",

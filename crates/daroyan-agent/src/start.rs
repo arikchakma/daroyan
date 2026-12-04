@@ -14,6 +14,7 @@ use crate::args::StartArgs;
 use crate::check::docker_events::DockerEvents;
 use crate::check::port::check_ports;
 use crate::check::process::ProcessWatch;
+use crate::collect::containers::ContainerStatsReader;
 use crate::collect::host::collect_host;
 use crate::collect::top::find_top;
 use crate::collect::{Collector, now_millis};
@@ -135,6 +136,7 @@ fn collect_reports(
         kind: EventKind::AgentStarted { version: env!("CARGO_PKG_VERSION").to_string() },
     }];
     let mut last_host: Option<Host> = None;
+    let mut containers = ContainerStatsReader::default();
 
     loop {
         thread::sleep(INTERVAL);
@@ -154,6 +156,7 @@ fn collect_reports(
             processes: watched,
             ports: check_ports(&config.ports),
             events: std::mem::take(&mut events),
+            containers: containers.read(&collector.system),
         };
         last_host = Some(host);
         if reports.blocking_send(report).is_err() {

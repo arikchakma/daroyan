@@ -427,6 +427,7 @@ mod tests {
             ports: Vec::new(),
             events: Vec::new(),
             top: Vec::new(),
+            containers: Vec::new(),
         });
         outbox.queue.front_mut().unwrap().host = None;
         let (_reports_tx, mut reports) = mpsc::channel(1);

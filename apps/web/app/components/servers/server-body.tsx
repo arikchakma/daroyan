@@ -1,8 +1,10 @@
 import type { Schemas } from '@daroyan/client';
+import { useState } from 'react';
 
 import { AlertBadge, AlertBanners } from '~/components/alerts/alert-banners';
-import { AccessSection } from '~/components/servers/access-section';
 import { Icon } from '~/components/icons/icon';
+import { AccessSection } from '~/components/servers/access-section';
+import { ContainersSection } from '~/components/servers/containers-section';
 import { EventsCard } from '~/components/servers/events-card';
 import { FilesystemsSection } from '~/components/servers/filesystems-section';
 import { MetricsSection } from '~/components/servers/metrics-section';
@@ -11,6 +13,7 @@ import { ProcessesSection } from '~/components/servers/processes-section';
 import { RestartProcessDialog } from '~/components/servers/restart-process-dialog';
 import { ServerStatusBadge } from '~/components/servers/server-status-badge';
 import { SpecGrid } from '~/components/servers/spec-grid';
+import type { MetricRange } from '~/queries/servers';
 import { formatRelative } from '~/utils/format';
 
 type ServerBodyProps = {
@@ -20,6 +23,7 @@ type ServerBodyProps = {
 export function ServerBody(props: ServerBodyProps) {
   const { server } = props;
 
+  const [range, setRange] = useState<MetricRange>('1h');
   const host = server.host;
   const report = server.last_report;
   const subtitle = [host?.hostname, 'reports every 10s'].filter(Boolean).join(' · ');
@@ -78,8 +82,18 @@ export function ServerBody(props: ServerBodyProps) {
         <AlertBanners serverId={server.id} />
         <RestartProcessDialog server={server} />
 
-        {host && <MetricsSection serverId={server.id} host={host} report={report} />}
+        {host && (
+          <MetricsSection serverId={server.id} host={host} report={report} range={range} onRangeChange={setRange} />
+        )}
         {report && <ProcessesSection serverId={server.id} processes={report.processes} />}
+        {host && (
+          <ContainersSection
+            serverId={server.id}
+            host={host}
+            range={range}
+            hasContainers={(report?.containers?.length ?? 0) > 0}
+          />
+        )}
         {report && <FilesystemsSection disks={report.state.disks} />}
         {report && <PortsSection ports={report.ports} />}
         {report && <AccessSection serverId={server.id} />}

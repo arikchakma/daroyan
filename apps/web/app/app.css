@@ -87,6 +87,7 @@
   --color-chart-primary: #2ea3f2;
   --color-chart-secondary: #9dd3f8;
   --color-chart-tertiary: #14579a;
+  --color-chart-other: #c9c9c9;
   --color-chart-grid: #ebebeb;
 
   --color-highlight-note: #fff4b8;
@@ -272,6 +273,7 @@ html {
   --color-chart-grid: #1c1c1c;
   --color-chart-secondary: #1c4f73;
   --color-chart-tertiary: #8cc8f5;
+  --color-chart-other: #4a4a4a;
   --color-highlight-note: #2b2706;
   --color-sidebar-bg: #000000;
   --color-editor-border: #ffffff14;
@@ -346,6 +348,7 @@ html {
   --color-chart-grid: #ebebeb;
   --color-chart-secondary: #9dd3f8;
   --color-chart-tertiary: #14579a;
+  --color-chart-other: #c9c9c9;
   --color-highlight-note: #fff4b8;
   --color-sidebar-bg: #0b0b0b;
   --color-editor-border: #e5e7ebb2;

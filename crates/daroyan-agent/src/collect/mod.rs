@@ -1,4 +1,5 @@
 pub mod connections;
+pub mod containers;
 pub mod disk;
 pub mod host;
 pub mod network;

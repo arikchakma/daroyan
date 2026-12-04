@@ -53,6 +53,7 @@ import {
   isCheckKind,
   isCronKind,
   isIntegrationKind,
+  isContainerKind,
   isProcessKind,
   isTraceKind,
   isWholeRuleMute,
@@ -374,6 +375,9 @@ export function RuleBody(props: RuleBodyProps) {
         <aside aria-label="Rule" className="flex w-65 shrink-0 flex-col gap-4 pt-2 max-lg:hidden">
           <RailSection title="Details">
             <RailRow label="Condition">{getConditionLabel(rule.condition.kind)}</RailRow>
+            {isContainerKind(rule.condition.kind) && (
+              <RailRow label="Container">{readSubjectName(rule.condition) ?? 'Any container'}</RailRow>
+            )}
             <RailRow label="Critical">{getLimitText(rule.condition)}</RailRow>
             {rule.options.warning != null && (
               <RailRow label="Warning">{formatLimit(rule.condition.kind, rule.options.warning)}</RailRow>

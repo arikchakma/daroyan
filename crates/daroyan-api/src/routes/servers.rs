@@ -3,11 +3,15 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::Utc;
 use daroyan_core::analytics::access::{AccessView, read_access};
+use daroyan_core::analytics::container_states::{
+    ContainerGroup, ContainerPoint, group_containers, list_container_points,
+};
 use daroyan_core::analytics::server_events::{EventItem, list_recent_events};
 use daroyan_core::analytics::server_states::{MetricPoint, list_metric_points};
 use daroyan_core::db::entities::servers::Model as Server;
 use daroyan_core::db::ids::ServerId;
 use daroyan_core::error::{Error, ErrorName, Result};
+use daroyan_core::servers::report::LastReport;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -29,6 +33,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_server, rename_server, delete_server))
         .routes(routes!(star_server))
         .routes(routes!(get_server_metrics))
+        .routes(routes!(get_server_containers))
         .routes(routes!(list_server_events))
         .routes(routes!(get_server_access))
 }
@@ -212,6 +217,47 @@ async fn get_server_metrics(
     let points =
         list_metric_points(&state.analytics, &server_id, from_ms, bucket_ms).await?;
     Ok(Json(ServerMetricsView { bucket_ms, points }))
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = ServerContainers)]
+struct ServerContainersView {
+    bucket_ms: i64,
+    groups: Vec<ContainerGroup>,
+    points: Vec<ContainerPoint>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/servers/{server_id}/containers",
+    params(
+        ("server_id" = String, Path),
+        ("range" = Option<String>, Query, description = "1h, 6h, 24h, 7d or 30d")
+    ),
+    responses((status = 200, body = ServerContainersView))
+)]
+async fn get_server_containers(
+    State(state): State<AppState>,
+    _user: CurrentUser,
+    Path(server_id): Path<ServerId>,
+    Query(query): Query<MetricsQuery>,
+) -> Result<Json<ServerContainersView>> {
+    let server = find_server(&state, &server_id).await?;
+    let range_ms = query.range.unwrap_or_default().to_millis();
+    let bucket_ms = (range_ms / CHART_POINTS).max(MIN_BUCKET_MS);
+    let from_ms = Utc::now().timestamp_millis() - range_ms;
+
+    let groups = server
+        .last_report
+        .and_then(|report| LastReport::deserialize(report).ok())
+        .map(|report| group_containers(&report.containers))
+        .unwrap_or_default();
+    let names = groups.iter().map(|group| group.group.clone()).collect();
+    let points =
+        list_container_points(&state.analytics, &server_id, names, from_ms, bucket_ms)
+            .await?;
+
+    Ok(Json(ServerContainersView { bucket_ms, groups, points }))
 }
 
 #[utoipa::path(

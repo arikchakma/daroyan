@@ -740,7 +740,9 @@ impl AlertMessage<'_> {
             ),
             Condition::Cpu { above }
             | Condition::Memory { above }
-            | Condition::Disk { above } => {
+            | Condition::Disk { above }
+            | Condition::ContainerCpu { above, .. }
+            | Condition::ContainerMemory { above, .. } => {
                 format!("{trigger} above {}%{held}.", warning.unwrap_or(*above))
             }
             Condition::Load { above } => {

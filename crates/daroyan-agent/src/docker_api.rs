@@ -23,6 +23,12 @@ const LABELS: [(&str, &str); 3] = [
     ("service", "com.docker.compose.service"),
     ("config_hash", "com.docker.compose.config-hash"),
 ];
+const GROUP_LABELS: [(&str, &str); 4] = [
+    ("project", "com.docker.compose.project"),
+    ("service", "com.docker.compose.service"),
+    ("kamal_service", "service"),
+    ("kamal_role", "role"),
+];
 
 pub trait Sink {
     fn out(&mut self, data: &[u8]) -> io::Result<()>;
@@ -112,6 +118,7 @@ pub fn run(
             DockerRead::Inspect(containers) => inspect(containers, cancel, sink),
             DockerRead::Logs(logs) => follow_logs(logs, cancel, sink),
             DockerRead::Events => follow_events(cancel, sink),
+            DockerRead::Running => list_running(cancel, sink),
         });
 
     let code = match result {
@@ -206,6 +213,33 @@ fn list(
             container.state
         );
         sink.out(line.as_bytes()).map_err(write_error)?;
+    }
+
+    Ok(())
+}
+
+fn list_running(cancel: &Cancel, sink: &mut impl Sink) -> Result<(), String> {
+    let filters = json!({ "status": ["running"] }).to_string();
+    let listing =
+        get_json(cancel, &format!("/containers/json?filters={}", encode(&filters)))?;
+
+    for container in listing.as_array().map(Vec::as_slice).unwrap_or_default() {
+        let labels = &container["Labels"];
+        let name = container["Names"]
+            .as_array()
+            .and_then(|names| names.first())
+            .map(|name| text(name).trim_start_matches('/').to_string())
+            .unwrap_or_default();
+        let mut line = json!({
+            "id": container["Id"],
+            "name": name,
+            "network_mode": container["HostConfig"]["NetworkMode"],
+        });
+        for (field, label) in GROUP_LABELS {
+            line[field] = json!(labels[label].as_str().unwrap_or_default());
+        }
+
+        sink.out((line.to_string() + "\n").as_bytes()).map_err(write_error)?;
     }
 
     Ok(())

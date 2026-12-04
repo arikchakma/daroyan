@@ -10,8 +10,9 @@ use tokio::task::JoinHandle;
 use crate::agents::Agents;
 use crate::alerts::deploys::{DEPLOY_WINDOW_SECS, DeployNote, DeployWatch};
 use crate::alerts::evaluate::{
-    Level, NO_DATA, Reading, ServerSnapshot, find_metric_readings, find_readings,
-    find_trace_readings, format_percent, is_past, make_log_reading, make_reading, rate,
+    Level, NO_DATA, Reading, ServerSnapshot, find_container_readings,
+    find_metric_readings, find_readings, find_trace_readings, format_percent, is_past,
+    make_log_reading, make_reading, rate,
 };
 use crate::alerts::facts::{AlertFacts, CheckCount, FactSources};
 use crate::alerts::integrations::IntegrationConfig;
@@ -28,6 +29,9 @@ use crate::alerts::rules::{
 };
 use crate::analytics::Analytics;
 use crate::analytics::access::Since;
+use crate::analytics::container_states::{
+    ContainerMeasure, ContainerValue, aggregate_container_values, group_containers,
+};
 use crate::analytics::log_lines::{
     LogMatch, OTLP_SERVER_ID, OTLP_SERVER_NAME, count_logs_by_source,
 };
@@ -383,6 +387,35 @@ impl AlertEngine {
         Ok(Some(aggregate_server_metric(&self.analytics, expression, since).await?))
     }
 
+    async fn aggregate_containers(
+        &self,
+        parsed: &ParsedRule,
+        now: DateTime<Utc>,
+    ) -> Result<Option<HashMap<String, Vec<ContainerValue>>>> {
+        let Some(rule) = parsed.condition.container_rule() else {
+            return Ok(None);
+        };
+        let window = parsed.options.window_secs;
+        if window == 0 {
+            return Ok(None);
+        }
+
+        let since = now.timestamp_millis() - i64::from(window) * 1000;
+        let aggregation = parsed.options.aggregation;
+        let (value_sql, percent_sql) = match rule.measure {
+            ContainerMeasure::Cpu => (aggregation.to_sql("cpu"), "NULL".to_string()),
+            ContainerMeasure::Memory => (
+                aggregation.to_sql("mem_used"),
+                aggregation.to_sql("mem_used * 100.0 / nullif(mem_limit, 0)"),
+            ),
+        };
+
+        Ok(Some(
+            aggregate_container_values(&self.analytics, value_sql, percent_sql, since)
+                .await?,
+        ))
+    }
+
     async fn read_check_values(
         &self,
         parsed: &ParsedRule,
@@ -499,6 +532,7 @@ impl AlertEngine {
         }
         let log_counts = self.count_logs(&parsed.condition, now).await?;
         let aggregates = self.aggregate_servers(parsed, now).await?;
+        let container_values = self.aggregate_containers(parsed, now).await?;
         let mut targets: Vec<TargetReadings> = facts
             .iter()
             .filter(|server| parsed.scope.includes(&server.server.id, &server.labels))
@@ -513,8 +547,28 @@ impl AlertEngine {
                         .map(Vec::as_slice)
                         .unwrap_or_default(),
                 };
-                let readings = match &aggregates {
-                    Some(values) if is_connected => {
+                let container_rule = parsed.condition.container_rule();
+                let readings = match (&aggregates, &container_values) {
+                    (_, Some(values)) if is_connected => container_rule.map(|rule| {
+                        let groups = server
+                            .report
+                            .as_ref()
+                            .map(|report| group_containers(&report.containers))
+                            .unwrap_or_default();
+                        let windowed = values
+                            .get(&server.server.id)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default();
+
+                        find_container_readings(
+                            &rule,
+                            &groups,
+                            server.mem_total,
+                            Some(windowed),
+                        )
+                    }),
+                    (_, Some(_)) => None,
+                    (Some(values), None) if is_connected => {
                         values.get(&server.server.id).map(|value| {
                             let (subject, value) = match parsed.condition {
                                 Condition::Memory { .. } => (
@@ -537,8 +591,8 @@ impl AlertEngine {
                             vec![make_reading(subject, value, label)]
                         })
                     }
-                    Some(_) => None,
-                    None => find_readings(&parsed.condition, &snapshot),
+                    (Some(_), None) => None,
+                    (None, None) => find_readings(&parsed.condition, &snapshot),
                 };
                 TargetReadings {
                     id: server.server.id.clone(),

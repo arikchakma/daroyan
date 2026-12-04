@@ -24,6 +24,7 @@ pub enum DockerRead {
     Inspect(Vec<String>),
     Logs(LogsRead),
     Events,
+    Running,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,12 +48,15 @@ impl DockerRead {
                 .chain(logs.options())
                 .collect(),
             Self::Events => vec!["events".to_string()],
+            Self::Running => vec!["running".to_string()],
         }
     }
 
     pub fn parse(args: &[String], targets: &[ListTarget]) -> Result<Self, String> {
         let Some((operation, rest)) = args.split_first() else {
-            return Err("name an operation: list, inspect, logs or events".to_string());
+            return Err(
+                "name an operation: list, inspect, logs, events or running".to_string()
+            );
         };
 
         match operation.as_str() {
@@ -81,6 +85,8 @@ impl DockerRead {
             "logs" => LogsRead::parse(rest).map(Self::Logs),
             "events" if rest.is_empty() => Ok(Self::Events),
             "events" => Err("events takes no arguments".to_string()),
+            "running" if rest.is_empty() => Ok(Self::Running),
+            "running" => Err("running takes no arguments".to_string()),
             other => Err(format!("unknown operation {other}")),
         }
     }
@@ -89,7 +95,7 @@ impl DockerRead {
         match self {
             Self::Inspect(containers) => containers,
             Self::Logs(logs) => std::slice::from_ref(&logs.container),
-            Self::List(_) | Self::Events => &[],
+            Self::List(_) | Self::Events | Self::Running => &[],
         }
     }
 }
@@ -471,6 +477,7 @@ mod tests {
                 since: Some("1793952889.000000001".to_string()),
             }),
             DockerRead::Events,
+            DockerRead::Running,
         ];
         for read in reads {
             assert_eq!(DockerRead::parse(&read.helper_args(), &targets).unwrap(), read);

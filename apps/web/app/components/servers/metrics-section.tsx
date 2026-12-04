@@ -1,6 +1,5 @@
 import type { Schemas } from '@daroyan/client';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
 
 import { Icon } from '~/components/icons/icon';
 import { ChartLegend, getNiceMax, MetricChart } from '~/components/servers/metric-chart';
@@ -10,37 +9,23 @@ import { Menu } from '~/components/ui/menu';
 import { serverQueries } from '~/queries/servers';
 import type { MetricRange } from '~/queries/servers';
 import { formatCount, formatPercent, formatSpeed, formatUsedOf, getPercent } from '~/utils/format';
+import { METRIC_RANGES, readMetricRange } from '~/utils/metrics';
 import { CRITICAL_PERCENT, getDiskTotals, getLoadTone, isUsageCritical } from '~/utils/servers';
-
-const RANGE_MS: Record<MetricRange, number> = {
-  '1h': 3_600_000,
-  '6h': 6 * 3_600_000,
-  '24h': 24 * 3_600_000,
-  '7d': 7 * 24 * 3_600_000,
-  '30d': 30 * 24 * 3_600_000,
-};
-
-const RANGES: { value: MetricRange; label: string }[] = [
-  { value: '1h', label: 'Last Hour' },
-  { value: '6h', label: 'Last 6 Hours' },
-  { value: '24h', label: 'Last 24 Hours' },
-  { value: '7d', label: 'Last 7 Days' },
-  { value: '30d', label: 'Last 30 Days' },
-];
 
 type MetricsSectionProps = {
   serverId: string;
   host: Schemas['Host'];
   report?: Schemas['LastReport'] | null;
+  range: MetricRange;
+  onRangeChange: (range: MetricRange) => void;
 };
 
 export function MetricsSection(props: MetricsSectionProps) {
-  const { serverId, host, report } = props;
+  const { serverId, host, report, range, onRangeChange } = props;
 
-  const [range, setRange] = useState<MetricRange>('1h');
   const { data: metrics, dataUpdatedAt } = useQuery(serverQueries.metrics(serverId, range));
   const to = dataUpdatedAt || Date.now();
-  const from = to - RANGE_MS[range];
+  const from = to - readMetricRange(range).ms;
 
   const points = metrics?.points ?? [];
   const times = points.map((point) => point.at);
@@ -156,14 +141,14 @@ export function MetricsSection(props: MetricsSectionProps) {
         <Menu.Root>
           <Menu.Trigger render={<Button variant="secondary" size="xs" />}>
             <Icon name="calendar" />
-            {RANGES.find((item) => item.value === range)?.label}
+            {readMetricRange(range).label}
             <Icon name="chevron-down" />
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Positioner align="end">
               <Menu.Popup className="min-w-40">
-                <Menu.RadioGroup value={range} onValueChange={(value: MetricRange) => setRange(value)}>
-                  {RANGES.map((item) => (
+                <Menu.RadioGroup value={range} onValueChange={(value: MetricRange) => onRangeChange(value)}>
+                  {METRIC_RANGES.map((item) => (
                     <Menu.RadioItem key={item.value} value={item.value}>
                       {item.label}
                     </Menu.RadioItem>

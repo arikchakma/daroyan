@@ -69,7 +69,7 @@ impl Table {
     }
 }
 
-pub const TABLES: [Table; 13] = [
+pub const TABLES: [Table; 14] = [
     Table::rows("server_states", Kept::Days),
     Table::rows("disk_states", Kept::Days),
     Table::rows("server_events", Kept::Days),
@@ -80,6 +80,7 @@ pub const TABLES: [Table; 13] = [
     Table::rows("metric_points", Kept::Points),
     Table::keyed_rows("metric_rollups", "series_id, hour", Kept::Rollups),
     Table::keyed_rows("log_volume", "minute, server_id, service, severity", Kept::Volume),
+    Table::rows("container_states", Kept::Days),
     Table::snapshot("metric_series", "series_id", Kept::Rollups),
     Table::snapshot("access_sources", "server_id, ip", Kept::Days),
     Table::snapshot("deleted_subjects", "kind, subject_id", Kept::Rollups),

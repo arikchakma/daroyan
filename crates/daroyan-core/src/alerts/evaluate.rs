@@ -1,8 +1,13 @@
+use std::collections::HashSet;
+
 use daroyan_protocol::report::ContainerCount;
 
 use crate::alerts::rules::{
-    Condition, LogGroup, TraceMeasure, TraceRule, format_duration, format_ms,
-    make_trace_subject,
+    Condition, ContainerRule, LogGroup, TraceMeasure, TraceRule, format_duration,
+    format_ms, make_trace_subject,
+};
+use crate::analytics::container_states::{
+    ContainerGroup, ContainerValue, group_containers,
 };
 use crate::analytics::metrics::query::{MetricMeasure, format_metric_value};
 use crate::analytics::spans::SpanStat;
@@ -151,9 +156,45 @@ pub fn find_readings(
             .filter(|(port, _)| !port.open)
             .map(|(_, label)| make_reading(&label, 1.0, "Closed".to_string()))
             .collect(),
+        Condition::ContainerCpu { .. } | Condition::ContainerMemory { .. } => condition
+            .container_rule()
+            .map(|rule| {
+                let groups = group_containers(&report.containers);
+                find_container_readings(&rule, &groups, server.mem_total, None)
+            })
+            .unwrap_or_default(),
         _ => Vec::new(),
     };
     Some(readings)
+}
+
+pub fn find_container_readings(
+    rule: &ContainerRule,
+    groups: &[ContainerGroup],
+    mem_total: u64,
+    windowed: Option<&[ContainerValue]>,
+) -> Vec<Reading> {
+    let current: HashSet<&str> =
+        groups.iter().map(|group| group.group.as_str()).collect();
+    let latest: Vec<ContainerValue>;
+    let values = match windowed {
+        Some(values) => values,
+        None => {
+            latest = groups.iter().map(|group| group.value(rule.measure)).collect();
+            &latest
+        }
+    };
+
+    values
+        .iter()
+        .filter(|value| {
+            current.contains(value.group.as_str()) && rule.includes(&value.group)
+        })
+        .filter_map(|value| {
+            let percent = value.percent(rule.measure, mem_total)?;
+            Some(make_reading(&value.group, percent, format_rate(percent)))
+        })
+        .collect()
 }
 
 pub const NO_DATA: &str = "No data";
@@ -244,7 +285,7 @@ pub fn format_percent(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use daroyan_protocol::report::{
-        DiskState, PortState, ProcessState, ProcessStatus, State,
+        ContainerStats, DiskState, PortState, ProcessState, ProcessStatus, State,
     };
 
     use super::*;
@@ -284,6 +325,7 @@ mod tests {
                 latency_ms: None,
             }],
             top: Vec::new(),
+            containers: Vec::new(),
         }
     }
 
@@ -395,6 +437,79 @@ mod tests {
             []
         );
         assert!(rate(&Condition::ProcessDegraded { name: None }, None, 1.0) != Level::Ok);
+    }
+
+    #[test]
+    fn reads_container_cpu_and_memory_per_group() {
+        let container = |name: &str, group: &str, cpu: f32, mem_used: u64, mem_limit| {
+            ContainerStats {
+                id: name.to_string(),
+                name: name.to_string(),
+                group: group.to_string(),
+                source: None,
+                cpu,
+                mem_used,
+                mem_limit,
+                net_in_speed: None,
+                net_out_speed: None,
+                read_speed: None,
+                write_speed: None,
+            }
+        };
+        let report = LastReport {
+            containers: vec![
+                container("demo-worker-1", "demo-worker", 0.5, 30, None),
+                container("demo-worker-2", "demo-worker", 0.25, 20, None),
+                container("demo-api-web-1", "demo-api-web", 4.0, 90, Some(100)),
+            ],
+            ..make_report()
+        };
+        let server = ServerSnapshot {
+            is_connected: true,
+            mem_total: 200,
+            report: Some(&report),
+            log_counts: &[],
+        };
+
+        let cpu =
+            find_readings(&Condition::ContainerCpu { above: 1.0, name: None }, &server)
+                .unwrap();
+        assert_eq!(cpu.len(), 2);
+        assert_eq!(cpu[0], make_reading("demo-api-web", 4.0, "4%".to_string()));
+        assert_eq!(cpu[1], make_reading("demo-worker", 0.75, "0.8%".to_string()));
+
+        let memory = Condition::ContainerMemory {
+            above: 50.0,
+            name: Some("demo-worker".to_string()),
+        };
+        assert_eq!(
+            find_readings(&memory, &server).unwrap(),
+            [make_reading("demo-worker", 25.0, "25%".to_string())]
+        );
+
+        let groups = group_containers(&report.containers);
+        let windowed = [
+            ContainerValue {
+                group: "demo-api-web".to_string(),
+                value: 190.0,
+                limit_percent: Some(95.0),
+            },
+            ContainerValue {
+                group: "gone".to_string(),
+                value: 190.0,
+                limit_percent: Some(99.0),
+            },
+        ];
+        let memory = Condition::ContainerMemory { above: 50.0, name: None };
+        assert_eq!(
+            find_container_readings(
+                &memory.container_rule().unwrap(),
+                &groups,
+                200,
+                Some(&windowed)
+            ),
+            [make_reading("demo-api-web", 95.0, "95%".to_string())]
+        );
     }
 
     #[test]
