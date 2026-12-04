@@ -238,6 +238,7 @@ export function MetricChart(props: MetricChartProps) {
           },
         },
       },
+      margin: { left: 0, right: 0 },
       theme: { foreground: 'var(--color-text-tertiary)' },
       focus: 'group-x',
       maxFocusDistance: Number.POSITIVE_INFINITY,
