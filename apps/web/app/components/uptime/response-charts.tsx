@@ -3,7 +3,7 @@ import type { Schemas } from '@daroyan/client';
 import { ChartLegend, getNiceMax, MetricChart } from '~/components/servers/metric-chart';
 import { DAY_MS, getAverage } from '~/utils/format';
 import { cn } from '~/utils/classname';
-import { formatMs, formatPercent, formatUptime } from '~/utils/uptime';
+import { formatMs, formatPacketLoss, formatUptime } from '~/utils/uptime';
 
 const BUCKET_MS = 10 * 60 * 1000;
 
@@ -52,7 +52,7 @@ export function ResponseCharts(props: ResponseChartsProps) {
       {isPing && (
         <MetricChart
           title="Packet Loss"
-          value={formatPercent(lossAverage)}
+          value={formatPacketLoss(lossAverage)}
           detail="average"
           isValueCritical={(lossAverage ?? 0) > 0}
           series={[{ label: 'Packet loss', values: loss }]}
@@ -62,34 +62,34 @@ export function ResponseCharts(props: ResponseChartsProps) {
           bucketMs={BUCKET_MS}
           max={100}
           maxLabel="100%"
-          formatValue={formatPercent}
+          formatValue={formatPacketLoss}
         />
       )}
       {hasHandshake && (
-      <MetricChart
-        title="DNS and TLS"
-        value={formatMs(dnsAverage === null && tlsAverage === null ? null : (dnsAverage ?? 0) + (tlsAverage ?? 0))}
-        detail="average"
-        series={[
-          { label: 'DNS', values: dns },
-          { label: 'TLS', values: tls, isSecondary: true },
-        ]}
-        times={times}
-        from={from}
-        to={to}
-        bucketMs={BUCKET_MS}
-        max={handshakeMax}
-        maxLabel={formatMs(handshakeMax)}
-        formatValue={formatMs}
-        legend={
-          <ChartLegend
-            items={[
-              { label: `DNS ${formatMs(dnsAverage)}` },
-              { label: `TLS ${formatMs(tlsAverage)}`, isSecondary: true },
-            ]}
-          />
-        }
-      />
+        <MetricChart
+          title="DNS and TLS"
+          value={formatMs(dnsAverage === null && tlsAverage === null ? null : (dnsAverage ?? 0) + (tlsAverage ?? 0))}
+          detail="average"
+          series={[
+            { label: 'DNS', values: dns },
+            { label: 'TLS', values: tls, isSecondary: true },
+          ]}
+          times={times}
+          from={from}
+          to={to}
+          bucketMs={BUCKET_MS}
+          max={handshakeMax}
+          maxLabel={formatMs(handshakeMax)}
+          formatValue={formatMs}
+          legend={
+            <ChartLegend
+              items={[
+                { label: `DNS ${formatMs(dnsAverage)}` },
+                { label: `TLS ${formatMs(tlsAverage)}`, isSecondary: true },
+              ]}
+            />
+          }
+        />
       )}
       <MetricChart
         title="Availability"

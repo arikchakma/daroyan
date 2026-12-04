@@ -8,6 +8,7 @@ use hickory_resolver::{Resolver, TokioResolver};
 
 use crate::db::entities::uptime_checks::Model as UptimeCheck;
 use crate::net::{blocked_error, is_reachable};
+use crate::uptime::options::shorten;
 use crate::uptime::probe::{Failure, Passed};
 
 pub const RECORD_TYPES: [&str; 6] = ["A", "AAAA", "CNAME", "MX", "TXT", "NS"];
@@ -43,8 +44,15 @@ fn build_resolver(
         .map_err(|error| Failure::new(format!("Could not start the resolver: {error}")))
 }
 
-fn to_answer(text: String) -> String {
+fn to_answer(text: &str) -> String {
     text.trim_end_matches('.').to_lowercase()
+}
+
+fn to_shown_answer(answer: &str) -> &str {
+    match answer.parse::<IpAddr>() {
+        Ok(ip) if !is_reachable(ip) => "a private address",
+        _ => answer,
+    }
 }
 
 pub async fn probe(check: &UptimeCheck, timeout: Duration) -> Result<Passed, Failure> {
@@ -65,18 +73,20 @@ pub async fn probe(check: &UptimeCheck, timeout: Duration) -> Result<Passed, Fai
         .answers()
         .iter()
         .filter(|answer| answer.record_type() == record_type)
-        .map(|answer| to_answer(answer.data.to_string()))
+        .map(|answer| to_answer(&answer.data.to_string()))
         .collect();
     if answers.is_empty() {
         return Err(Failure::new(format!("No {record} record for {}", check.target)));
     }
 
     if let Some(expected) = &check.body_contains {
-        let expected = to_answer(expected.clone());
+        let expected = to_answer(expected);
         if !answers.iter().any(|answer| answer.contains(&expected)) {
+            let shown: Vec<&str> =
+                answers.iter().map(|answer| to_shown_answer(answer)).collect();
             return Err(Failure::new(format!(
                 "No {record} record contains \"{expected}\". Got {}",
-                answers.join(", ")
+                shorten(&shown.join(", "))
             )));
         }
     }

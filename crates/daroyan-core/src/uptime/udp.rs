@@ -8,7 +8,7 @@ use crate::uptime::probe::{Failure, Passed, resolve, split_host_port};
 
 const MAX_REPLY_BYTES: usize = 64 * 1024;
 
-fn get_local_address(remote: SocketAddr) -> SocketAddr {
+fn unspecified_for(remote: SocketAddr) -> SocketAddr {
     match remote {
         SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
         SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
@@ -26,7 +26,7 @@ pub async fn probe(check: &UptimeCheck) -> Result<Passed, Failure> {
     let (host, port) = split_host_port(&check.target)?;
     let remote = resolve(host, port).await?[0];
 
-    let socket = UdpSocket::bind(get_local_address(remote)).await.map_err(to_failure)?;
+    let socket = UdpSocket::bind(unspecified_for(remote)).await.map_err(to_failure)?;
     socket.connect(remote).await.map_err(to_failure)?;
     let payload = check.request_body.as_deref().unwrap_or_default();
     socket.send(payload.as_bytes()).await.map_err(to_failure)?;

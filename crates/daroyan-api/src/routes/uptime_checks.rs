@@ -18,7 +18,9 @@ use daroyan_core::id::{Prefix, new_id};
 use daroyan_core::uptime::Url;
 use daroyan_core::uptime::dns::RECORD_TYPES;
 use daroyan_core::uptime::domain::spawn_domain_refresh;
-use daroyan_core::uptime::options::{Auth, CheckSecrets, Header, is_json_path};
+use daroyan_core::uptime::options::{
+    Auth, CheckKind, CheckSecrets, Header, JsonOp, is_json_path,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -34,10 +36,16 @@ const RECENT_LIMIT: u32 = 20;
 const OUTAGE_LIMIT: u64 = 20;
 const POINT_BUCKET_MS: i64 = 10 * 60 * 1000;
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
-const KINDS: [&str; 5] = ["http", "tcp", "ping", "dns", "udp"];
-const JSON_OPS: [&str; 4] = ["equals", "contains", "below", "above"];
-const BLOCKED_HEADERS: [&str; 4] =
-    ["host", "content-length", "transfer-encoding", "connection"];
+const BLOCKED_HEADERS: [&str; 8] = [
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "upgrade",
+    "te",
+    "trailer",
+    "keep-alive",
+];
 const MAX_NAME_LENGTH: usize = 100;
 const MAX_HEADERS: usize = 20;
 const MAX_HEADER_LENGTH: usize = 2000;
@@ -155,7 +163,7 @@ fn read_text(value: Option<String>) -> Option<String> {
 }
 
 fn is_host(host: &str) -> bool {
-    !host.is_empty()
+    host.bytes().any(|byte| byte.is_ascii_alphanumeric())
         && host.len() <= 253
         && host.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')
@@ -173,10 +181,10 @@ fn read_host_port(target: &str) -> Result<String> {
     Ok(target.to_string())
 }
 
-fn read_target(kind: &str, target: &str) -> Result<String> {
+fn read_target(kind: CheckKind, target: &str) -> Result<String> {
     let target = target.trim();
     match kind {
-        "http" => {
+        CheckKind::Http => {
             let url = Url::parse(target).map_err(|_| {
                 invalid("Enter a full URL, like https://example.com/health")
             })?;
@@ -185,16 +193,17 @@ fn read_target(kind: &str, target: &str) -> Result<String> {
             }
             Ok(url.to_string())
         }
-        "tcp" | "udp" => read_host_port(target),
-        "ping" if is_host(target) || target.parse::<IpAddr>().is_ok() => {
+        CheckKind::Tcp | CheckKind::Udp => read_host_port(target),
+        CheckKind::Ping if is_host(target) || target.parse::<IpAddr>().is_ok() => {
             Ok(target.to_lowercase())
         }
-        "ping" => Err(invalid("Enter a host name or an IP address, like example.com")),
-        "dns" if is_host(target) && target.parse::<IpAddr>().is_err() => {
+        CheckKind::Ping => {
+            Err(invalid("Enter a host name or an IP address, like example.com"))
+        }
+        CheckKind::Dns if is_host(target) && target.parse::<IpAddr>().is_err() => {
             Ok(target.trim_end_matches('.').to_lowercase())
         }
-        "dns" => Err(invalid("Enter a host name, like example.com")),
-        _ => Err(invalid("The kind must be http, tcp, ping, dns or udp")),
+        CheckKind::Dns => Err(invalid("Enter a host name, like example.com")),
     }
 }
 
@@ -209,8 +218,10 @@ fn read_headers(
         .into_iter()
         .map(|input| {
             let name = input.name.trim().to_string();
+            let lower = name.to_lowercase();
             if HeaderName::from_bytes(name.as_bytes()).is_err()
-                || BLOCKED_HEADERS.contains(&name.to_lowercase().as_str())
+                || BLOCKED_HEADERS.contains(&lower.as_str())
+                || lower.starts_with("proxy-")
             {
                 return Err(invalid(&format!("{name} can not be used as a header name")));
             }
@@ -295,16 +306,20 @@ fn read_json_check(
     if path.len() > MAX_MATCH_LENGTH || !is_json_path(&path) {
         return Err(invalid("Enter a JSONPath, like $.status"));
     }
-    let op = op.unwrap_or_else(|| "equals".to_string());
-    if !JSON_OPS.contains(&op.as_str()) {
-        return Err(invalid("The JSON check must be equals, contains, below or above"));
-    }
+    let op = match read_text(op) {
+        Some(op) => op.parse::<JsonOp>().map_err(|message| invalid(&message))?,
+        None => JsonOp::Equals,
+    };
     let value = read_limited(value, MAX_MATCH_LENGTH, "The JSON value")?
         .ok_or_else(|| invalid("Add the JSON value to compare with"))?;
-    if matches!(op.as_str(), "below" | "above") && value.parse::<f64>().is_err() {
+    if matches!(op, JsonOp::Below | JsonOp::Above) && value.parse::<f64>().is_err() {
         return Err(invalid("Below and above need a number"));
     }
-    Ok(JsonCheck { path: Some(path), op: Some(op), value: Some(value) })
+    Ok(JsonCheck {
+        path: Some(path),
+        op: Some(op.to_string()),
+        value: Some(value),
+    })
 }
 
 async fn list_alerting_checks(state: &AppState) -> Result<HashSet<String>> {
@@ -325,10 +340,9 @@ fn read_fields(
     if name.is_empty() || name.len() > MAX_NAME_LENGTH {
         return Err(invalid("Add a name of up to 100 characters"));
     }
-    if !KINDS.contains(&body.kind.as_str()) {
-        return Err(invalid("The kind must be http, tcp, ping, dns or udp"));
-    }
-    let target = read_target(&body.kind, &body.target)?;
+    let kind: CheckKind =
+        body.kind.parse().map_err(|message: String| invalid(&message))?;
+    let target = read_target(kind, &body.target)?;
     let method = body.method.to_uppercase();
     if !METHODS.contains(&method.as_str()) {
         return Err(invalid(
@@ -359,18 +373,20 @@ fn read_fields(
         ));
     }
 
-    let is_http = body.kind == "http";
-    let is_dns = body.kind == "dns";
-    let is_udp = body.kind == "udp";
+    let is_http = kind == CheckKind::Http;
+    let is_dns = kind == CheckKind::Dns;
+    let is_udp = kind == CheckKind::Udp;
 
     let body_contains =
         read_limited(body.body_contains, MAX_MATCH_LENGTH, "The expected text")?;
     let body_excludes =
         read_limited(body.body_excludes, MAX_MATCH_LENGTH, "The excluded text")?;
-    let request_body = match body.kind.as_str() {
-        "http" if matches!(method.as_str(), "GET" | "HEAD") => None,
-        "http" => read_limited(body.request_body, MAX_BODY_LENGTH, "The request body")?,
-        "udp" => {
+    let request_body = match kind {
+        CheckKind::Http if matches!(method.as_str(), "GET" | "HEAD") => None,
+        CheckKind::Http => {
+            read_limited(body.request_body, MAX_BODY_LENGTH, "The request body")?
+        }
+        CheckKind::Udp => {
             read_limited(body.request_body, MAX_PAYLOAD_LENGTH, "The message to send")?
         }
         _ => None,
@@ -389,6 +405,16 @@ fn read_fields(
     } else {
         CheckSecrets::default()
     };
+    if secrets.auth.is_some()
+        && secrets
+            .headers
+            .iter()
+            .any(|header| header.name.eq_ignore_ascii_case("authorization"))
+    {
+        return Err(invalid(
+            "Remove the Authorization header or the auth. A check can send only one",
+        ));
+    }
 
     let dns_record = match body.dns_record.map(|record| record.to_uppercase()) {
         _ if !is_dns => None,
@@ -410,7 +436,7 @@ fn read_fields(
 
     Ok(UptimeCheckFields {
         name,
-        kind: body.kind,
+        kind: kind.to_string(),
         target,
         method: if is_http { method } else { "GET".to_string() },
         expected_status: body.expected_status.filter(|_| is_http),
@@ -432,6 +458,36 @@ fn read_fields(
         follow_redirects: body.follow_redirects || !is_http,
         accept_invalid_certs: body.accept_invalid_certs && is_http,
     })
+}
+
+fn has_saved_secrets(body: &UptimeCheckBody) -> bool {
+    body.headers.iter().any(|header| header.value.is_none())
+        || matches!(
+            body.auth,
+            Some(
+                AuthInput::Basic { password: None, .. }
+                    | AuthInput::Bearer { token: None }
+            )
+        )
+}
+
+fn is_same_origin(existing: &UptimeCheck, body: &UptimeCheckBody) -> bool {
+    match (Url::parse(&existing.target), Url::parse(body.target.trim())) {
+        (Ok(before), Ok(after)) => {
+            existing.kind == body.kind && before.origin() == after.origin()
+        }
+        _ => false,
+    }
+}
+
+fn read_saved_secrets(
+    existing: &UptimeCheck,
+    body: &UptimeCheckBody,
+) -> Result<CheckSecrets> {
+    if !has_saved_secrets(body) || !is_same_origin(existing, body) {
+        return Ok(CheckSecrets::default());
+    }
+    CheckSecrets::read(existing)
 }
 
 async fn find_uptime_check(state: &AppState, id: &UptimeCheckId) -> Result<UptimeCheck> {
@@ -524,7 +580,8 @@ async fn update_uptime_check(
     Json(body): Json<UptimeCheckBody>,
 ) -> Result<Json<UptimeCheckView>> {
     let existing = find_uptime_check(&state, &check_id).await?;
-    let fields = read_fields(body, &CheckSecrets::read(&existing)?)?;
+    let saved = read_saved_secrets(&existing, &body)?;
+    let fields = read_fields(body, &saved)?;
     let check = state.database.update_uptime_check(&check_id, fields).await?;
     if check.target != existing.target || check.kind != existing.kind {
         state.database.clear_domain_expiry(&check_id).await?;

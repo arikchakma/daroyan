@@ -59,6 +59,7 @@ chmod 700 "$DATA_DIR"
 # Config precedence: an explicit env file wins; otherwise keep an existing
 # /etc/daroyan.env (so re-running to upgrade is safe); otherwise generate one
 # from the inline settings.
+OLD_SECRET_KEY=$(grep -s '^SECRET_KEY=' "$ENV_FILE" | head -n1 || true)
 if [ -n "${DAROYAN_ENV_FILE:-}" ]; then
   [ -f "$DAROYAN_ENV_FILE" ] || { echo "DAROYAN_ENV_FILE not found: $DAROYAN_ENV_FILE" >&2; exit 1; }
   install -m 600 -o root "$DAROYAN_ENV_FILE" "$ENV_FILE"
@@ -80,7 +81,11 @@ EOF
 fi
 
 if ! grep -qs '^SECRET_KEY=' "$ENV_FILE"; then
-  echo "SECRET_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '\n')" >> "$ENV_FILE"
+  if [ -n "$OLD_SECRET_KEY" ]; then
+    echo "$OLD_SECRET_KEY" >> "$ENV_FILE"
+  else
+    echo "SECRET_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '\n')" >> "$ENV_FILE"
+  fi
 fi
 
 if grep -qs "^\(DATABASE_URL\|DUCKDB_PATH\)=.*$OLD_DATA_DIR\(/\|\$\)" "$ENV_FILE"; then
@@ -98,6 +103,16 @@ if grep -qs "^\(DATABASE_URL\|DUCKDB_PATH\)=.*$OLD_DATA_DIR\(/\|\$\)" "$ENV_FILE
 fi
 chown -R "$API_USER" "$DATA_DIR"
 
+PING_CAPS=""
+API_GID=$(id -g "$API_USER")
+PING_RANGE=$(cat /proc/sys/net/ipv4/ping_group_range 2>/dev/null || echo "1 0")
+PING_LOW=$(echo "$PING_RANGE" | awk '{print $1}')
+PING_HIGH=$(echo "$PING_RANGE" | awk '{print $2}')
+if [ "$API_GID" -lt "$PING_LOW" ] || [ "$API_GID" -gt "$PING_HIGH" ]; then
+  PING_CAPS="AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW"
+fi
+
 cat > /etc/systemd/system/daroyan-api.service <<EOF
 [Unit]
 Description=Daroyan API + dashboard
@@ -107,8 +122,7 @@ Wants=network-online.target
 [Service]
 User=$API_USER
 NoNewPrivileges=yes
-AmbientCapabilities=CAP_NET_RAW
-CapabilityBoundingSet=CAP_NET_RAW
+$PING_CAPS
 EnvironmentFile=$ENV_FILE
 ExecStart=/usr/local/bin/daroyan-api
 Restart=on-failure

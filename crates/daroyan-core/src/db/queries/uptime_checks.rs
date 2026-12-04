@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DbErr, EntityTrait, QueryFilter,
     QueryOrder, TransactionTrait,
@@ -71,19 +72,17 @@ impl Database {
 
     pub async fn set_domain_expiry(
         &self,
-        id: &str,
+        ids: Vec<String>,
         expires_at: Option<DateTime<Utc>>,
         checked_at: DateTime<Utc>,
     ) -> Result<(), DbErr> {
-        ActiveModel {
-            id: Set(id.to_string()),
-            domain_expires_at: Set(expires_at),
-            domain_checked_at: Set(Some(checked_at)),
-            ..Default::default()
-        }
-        .update(&self.conn)
-        .await
-        .map(|_| ())
+        Entity::update_many()
+            .col_expr(Column::DomainExpiresAt, Expr::value(expires_at))
+            .col_expr(Column::DomainCheckedAt, Expr::value(Some(checked_at)))
+            .filter(Column::Id.is_in(ids))
+            .exec(&self.conn)
+            .await
+            .map(|_| ())
     }
 
     pub async fn clear_domain_expiry(&self, id: &UptimeCheckId) -> Result<(), DbErr> {

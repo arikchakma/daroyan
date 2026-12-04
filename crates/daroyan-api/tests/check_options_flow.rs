@@ -176,6 +176,26 @@ async fn sends_secrets_and_reads_json_udp_and_redirects() {
         .unwrap();
     assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
 
+    edit["headers"] = json!([{ "name": "X-Api-Key", "value": null }]);
+    edit["target"] = json!("http://other.example.com/status");
+    let moved = http
+        .put(format!("{base}/v1/uptime-checks/{check_id}"))
+        .json(&edit)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(moved.status(), StatusCode::BAD_REQUEST);
+
+    edit["target"] = json!(format!("{site}/status"));
+    edit["headers"] = json!([{ "name": "Authorization", "value": "Basic eA==" }]);
+    let twice = http
+        .put(format!("{base}/v1/uptime-checks/{check_id}"))
+        .json(&edit)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(twice.status(), StatusCode::BAD_REQUEST);
+
     let redirect = save(
         &http,
         &base,

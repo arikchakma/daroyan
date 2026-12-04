@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{boolean, text_null, timestamp_null};
 
-const TEXT_COLUMNS: [&str; 7] = [
+const TEXT_COLUMNS: [&str; 8] = [
     "request_body",
     "secrets",
     "body_excludes",
@@ -9,6 +9,7 @@ const TEXT_COLUMNS: [&str; 7] = [
     "json_op",
     "json_value",
     "dns_record",
+    "dns_resolver",
 ];
 
 const TIME_COLUMNS: [&str; 2] = ["domain_expires_at", "domain_checked_at"];
@@ -18,7 +19,6 @@ pub struct Migration;
 
 fn list_columns() -> Vec<ColumnDef> {
     let mut columns: Vec<ColumnDef> = TEXT_COLUMNS.into_iter().map(text_null).collect();
-    columns.push(text_null("dns_resolver"));
     columns.push(boolean("follow_redirects").default(true).take());
     columns.push(boolean("accept_invalid_certs").default(false).take());
     columns.extend(TIME_COLUMNS.into_iter().map(timestamp_null));

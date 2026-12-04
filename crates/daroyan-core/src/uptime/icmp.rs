@@ -23,7 +23,7 @@ pub async fn probe(target: &str, timeout: Duration) -> Result<Passed, Failure> {
     let ip = resolve(target, 0).await?[0].ip();
     let client = open_client(ip)?;
     let mut pinger = client.pinger(ip, PingIdentifier(rand::random())).await;
-    pinger.timeout(timeout / u32::from(PINGS));
+    pinger.timeout(timeout / u32::from(PINGS + 1));
 
     let mut times = Vec::new();
     let mut last_error = None;

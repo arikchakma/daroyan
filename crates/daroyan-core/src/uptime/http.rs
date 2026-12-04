@@ -29,13 +29,13 @@ const MAX_REDIRECTS: usize = 5;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const USER_AGENT_VALUE: &str = concat!("Daroyan-Uptime/", env!("CARGO_PKG_VERSION"));
 
-fn get_provider() -> Arc<CryptoProvider> {
+fn ring_provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
 pub fn build_tls_config() -> Arc<ClientConfig> {
     let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    let mut config = ClientConfig::builder_with_provider(get_provider())
+    let mut config = ClientConfig::builder_with_provider(ring_provider())
         .with_safe_default_protocol_versions()
         .expect("ring supports the default TLS versions")
         .with_root_certificates(roots)
@@ -93,7 +93,7 @@ impl ServerCertVerifier for AnyCertificate {
 }
 
 pub fn build_insecure_tls_config() -> Arc<ClientConfig> {
-    let provider = get_provider();
+    let provider = ring_provider();
     let mut config = ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .expect("ring supports the default TLS versions")
@@ -177,12 +177,15 @@ where
     let mut builder = hyper::Request::builder()
         .method(request.method)
         .uri(path)
-        .header(HOST, host)
-        .header(USER_AGENT, USER_AGENT_VALUE);
+        .header(HOST, host);
+    if !request.headers.iter().any(|(name, _)| name == USER_AGENT) {
+        builder = builder.header(USER_AGENT, USER_AGENT_VALUE);
+    }
     for (name, value) in &request.headers {
         builder = builder.header(name, value);
     }
-    let body = Full::new(Bytes::from(request.body.unwrap_or_default().to_string()));
+    let body =
+        Full::new(Bytes::copy_from_slice(request.body.unwrap_or_default().as_bytes()));
     let hyper_request =
         builder.body(body).map_err(|error| Failure::new(error.to_string()))?;
 
@@ -234,6 +237,14 @@ fn check_body(check: &UptimeCheck, body: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn is_get_redirect(code: u16, method: &hyper::Method) -> bool {
+    match code {
+        303 => *method != hyper::Method::HEAD,
+        301 | 302 => *method == hyper::Method::POST,
+        _ => false,
+    }
+}
+
 pub async fn probe(
     tls: &TlsConfigs,
     check: &UptimeCheck,
@@ -241,8 +252,9 @@ pub async fn probe(
 ) -> Result<Passed, Failure> {
     let secrets =
         CheckSecrets::read(check).map_err(|error| Failure::new(error.to_string()))?;
-    let method =
+    let mut method =
         hyper::Method::from_bytes(check.method.as_bytes()).unwrap_or(hyper::Method::GET);
+    let mut body = check.request_body.as_deref();
     let first_url =
         Url::parse(&check.target).map_err(|_| Failure::new("The URL is not valid"))?;
     let tls_config =
@@ -263,12 +275,15 @@ pub async fn probe(
 
         let is_same_origin = url.origin() == first_url.origin();
         let empty = CheckSecrets::default();
-        let body = check.request_body.as_deref();
+        let sent_body = body.filter(|_| is_same_origin);
         let request = Request {
             method: &method,
             url: &url,
-            headers: list_headers(if is_same_origin { &secrets } else { &empty }, body)?,
-            body,
+            headers: list_headers(
+                if is_same_origin { &secrets } else { &empty },
+                sent_body,
+            )?,
+            body: sent_body,
             read_body,
         };
 
@@ -300,6 +315,10 @@ pub async fn probe(
             && let Some(next) =
                 reply.location.as_deref().and_then(|location| url.join(location).ok())
         {
+            if is_get_redirect(reply.code, &method) {
+                method = hyper::Method::GET;
+                body = None;
+            }
             url = next;
             continue;
         }

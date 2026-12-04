@@ -30,7 +30,7 @@ import {
   formatDaysLeft,
   formatInterval,
   formatMs,
-  formatPercent,
+  formatPacketLoss,
   formatStreak,
   formatUptime,
   getCheckTarget,
@@ -173,7 +173,7 @@ export function CheckBody(props: CheckBodyProps) {
                 detail={stats?.cert_expires_at ? formatDate(stats.cert_expires_at) : undefined}
               />
             )}
-            {isPing && <Stat label="Packet Loss" value={formatPercent(stats?.packet_loss)} detail="24 hours" />}
+            {isPing && <Stat label="Packet Loss" value={formatPacketLoss(stats?.packet_loss)} detail="24 hours" />}
             <Stat
               label="Domain"
               value={formatDaysLeft(domainDays)}
@@ -231,7 +231,7 @@ export function CheckBody(props: CheckBodyProps) {
             {check.kind === 'dns' && <RailRow label="Resolver">{check.dns_resolver ?? 'System'}</RailRow>}
             {!isPing && <RailRow label="Expect">{getExpectedResult(check)}</RailRow>}
             {isHttp && check.body_contains && <RailRow label="Body">contains "{check.body_contains}"</RailRow>}
-            {check.body_excludes && <RailRow label="Body">does not contain "{check.body_excludes}"</RailRow>}
+            {check.body_excludes && <RailRow label="Body Excludes">"{check.body_excludes}"</RailRow>}
             {check.json_path && (
               <RailRow label="JSON">
                 {check.json_path} {check.json_op} {check.json_value}

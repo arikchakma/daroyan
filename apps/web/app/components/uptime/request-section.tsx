@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 
 import { FormSection } from '~/components/alerts/form-section';
 import { SettingRow } from '~/components/alerts/setting-row';
@@ -9,7 +9,7 @@ import { Input } from '~/components/ui/input';
 import { Segmented } from '~/components/ui/segmented';
 import { Switch } from '~/components/ui/switch';
 import { cn } from '~/utils/classname';
-import { BODY_METHODS, isHeaderName } from '~/utils/uptime';
+import { BODY_METHODS, getUsableDraft, isHeaderNameValid, MAX_HEADERS } from '~/utils/uptime';
 import type { AuthKind, HeaderDraft, RequestDraft } from '~/utils/uptime';
 
 const AUTH_KINDS: { value: AuthKind; label: string }[] = [
@@ -23,19 +23,29 @@ const SAVED_PLACEHOLDER = '••••••••••••';
 type RequestSectionProps = {
   method: string;
   draft: RequestDraft;
+  canKeepSaved: boolean;
   onChange: (draft: RequestDraft) => void;
 };
 
 export function RequestSection(props: RequestSectionProps) {
-  const { method, draft, onChange } = props;
+  const { method, draft: rawDraft, canKeepSaved, onChange } = props;
 
   const headersId = useId();
   const authId = useId();
-  const update = (changes: Partial<RequestDraft>) => onChange({ ...draft, ...changes });
+  const nextHeaderId = useRef(0);
+  const draft = getUsableDraft(rawDraft, canKeepSaved);
+
+  const update = (changes: Partial<RequestDraft>) => onChange({ ...rawDraft, ...changes });
   const updateHeader = (id: string, changes: Partial<HeaderDraft>) =>
-    update({ headers: draft.headers.map((header) => (header.id === id ? { ...header, ...changes } : header)) });
-  const addHeader = () =>
-    update({ headers: [...draft.headers, { id: crypto.randomUUID(), name: '', value: '', isSaved: false }] });
+    update({ headers: rawDraft.headers.map((header) => (header.id === id ? { ...header, ...changes } : header)) });
+  const renameHeader = (header: HeaderDraft, name: string) => {
+    const isSameName = name.trim().toLowerCase() === header.name.trim().toLowerCase();
+    updateHeader(header.id, { name, isSaved: header.isSaved && isSameName });
+  };
+  const addHeader = () => {
+    nextHeaderId.current += 1;
+    update({ headers: [...rawDraft.headers, { id: `new-${nextHeaderId.current}`, name: '', value: '', isSaved: false }] });
+  };
 
   return (
     <FormSection title="Request" description="Sent with every check. Leave it empty for a plain request.">
@@ -49,9 +59,9 @@ export function RequestSection(props: RequestSectionProps) {
               <Input
                 aria-label="Header name"
                 value={header.name}
-                onValueChange={(name) => updateHeader(header.id, { name })}
+                onValueChange={(name) => renameHeader(header, name)}
                 placeholder="Accept"
-                aria-invalid={(!!header.name && !isHeaderName(header.name)) || undefined}
+                aria-invalid={!isHeaderNameValid(header, draft) || undefined}
                 className="w-60 shrink-0 font-mono max-sm:w-32"
               />
               <SecretInput
@@ -64,14 +74,14 @@ export function RequestSection(props: RequestSectionProps) {
               <button
                 type="button"
                 aria-label={`Remove ${header.name || 'header'}`}
-                onClick={() => update({ headers: draft.headers.filter((item) => item.id !== header.id) })}
+                onClick={() => update({ headers: rawDraft.headers.filter((item) => item.id !== header.id) })}
                 className="flex size-8 shrink-0 items-center justify-center rounded-md text-text-secondary outline-none hover:bg-surface-fill hover:text-text-primary focus-visible:ring-2 focus-visible:ring-text-link/40"
               >
                 <Icon name="x" />
               </button>
             </div>
           ))}
-          <Button type="button" variant="secondary" className="w-fit" onClick={addHeader}>
+          <Button type="button" variant="secondary" className="w-fit" disabled={draft.headers.length >= MAX_HEADERS} onClick={addHeader}>
             <Icon name="plus" />
             Add Header
           </Button>
@@ -114,7 +124,13 @@ export function RequestSection(props: RequestSectionProps) {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <FieldRow label="User Name">
                 {({ inputId }) => (
-                  <Input id={inputId} value={draft.username} onValueChange={(username) => update({ username })} autoComplete="off" />
+                  <Input
+                    id={inputId}
+                    value={draft.username}
+                    onValueChange={(username) => update({ username })}
+                    aria-invalid={draft.username.includes(':') || undefined}
+                    autoComplete="off"
+                  />
                 )}
               </FieldRow>
               <FieldRow label="Password" hint={draft.hasSavedPassword ? 'Stored encrypted. Leave it as it is to keep the saved password.' : 'Stored encrypted.'}>

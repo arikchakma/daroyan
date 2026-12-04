@@ -8,7 +8,7 @@ use serde_json::Value;
 use serde_json_path::JsonPath;
 
 use crate::db::entities::uptime_checks::Model as UptimeCheck;
-use crate::error::Result;
+use crate::error::{Error, ErrorName, Result};
 use crate::secrets::{open, seal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,17 +33,23 @@ impl CheckKind {
 }
 
 impl FromStr for CheckKind {
-    type Err = ();
+    type Err = String;
 
-    fn from_str(value: &str) -> Result<Self, ()> {
+    fn from_str(value: &str) -> Result<Self, String> {
         match value {
             "http" => Ok(Self::Http),
             "tcp" => Ok(Self::Tcp),
             "ping" => Ok(Self::Ping),
             "dns" => Ok(Self::Dns),
             "udp" => Ok(Self::Udp),
-            _ => Err(()),
+            _ => Err("The kind must be http, tcp, ping, dns or udp".to_string()),
         }
+    }
+}
+
+impl fmt::Display for CheckKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -81,7 +87,9 @@ pub struct CheckSecrets {
 impl CheckSecrets {
     pub fn read(check: &UptimeCheck) -> Result<Self> {
         let Some(sealed) = &check.secrets else { return Ok(Self::default()) };
-        Ok(serde_json::from_str(&open(sealed)?).unwrap_or_default())
+        serde_json::from_str(&open(sealed)?).map_err(|_| {
+            Error::new(ErrorName::ValidationError, "Could not read the stored secrets")
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -117,15 +125,17 @@ impl JsonOp {
 }
 
 impl FromStr for JsonOp {
-    type Err = ();
+    type Err = String;
 
-    fn from_str(value: &str) -> Result<Self, ()> {
+    fn from_str(value: &str) -> Result<Self, String> {
         match value {
             "equals" => Ok(Self::Equals),
             "contains" => Ok(Self::Contains),
             "below" => Ok(Self::Below),
             "above" => Ok(Self::Above),
-            _ => Err(()),
+            _ => {
+                Err("The JSON check must be equals, contains, below or above".to_string())
+            }
         }
     }
 }
@@ -138,6 +148,15 @@ impl fmt::Display for JsonOp {
 
 pub fn is_json_path(path: &str) -> bool {
     JsonPath::parse(path).is_ok()
+}
+
+const MAX_SHOWN_CHARS: usize = 120;
+
+pub fn shorten(text: &str) -> String {
+    match text.char_indices().nth(MAX_SHOWN_CHARS) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 fn to_text(value: &Value) -> String {
@@ -173,7 +192,12 @@ pub fn check_json(
             match (found.as_f64(), expected.trim().parse::<f64>()) {
                 (Some(number), Ok(limit)) if op == JsonOp::Below => number < limit,
                 (Some(number), Ok(limit)) => number > limit,
-                _ => return Err(format!("{path} is {actual}, which is not a number")),
+                _ => {
+                    return Err(format!(
+                        "{path} is {}, which is not a number",
+                        shorten(&actual)
+                    ));
+                }
             }
         }
     };
@@ -181,6 +205,8 @@ pub fn check_json(
     if is_match {
         return Ok(());
     }
+
+    let found = shorten(&found.to_string());
     Err(match op {
         JsonOp::Equals => format!("{path} is {found}, expected {expected}"),
         JsonOp::Contains => {

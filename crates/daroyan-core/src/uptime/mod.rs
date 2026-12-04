@@ -26,6 +26,7 @@ use crate::db::entities::uptime_checks::Model as UptimeCheck;
 use crate::db::ids::UptimeCheckId;
 use crate::error::{Error, ErrorName, Result};
 use crate::id::{Prefix, new_id};
+use crate::uptime::domain::DomainLookup;
 use crate::uptime::probe::{
     Probe, STATUS_CONFIRMING, STATUS_DOWN, STATUS_UP, TlsConfigs, run_probe,
 };
@@ -38,6 +39,7 @@ pub struct Uptime {
     pub database: Database,
     pub analytics: Analytics,
     pub tls: TlsConfigs,
+    pub domains: Arc<DomainLookup>,
     manual_runs: Arc<Semaphore>,
 }
 
@@ -47,6 +49,7 @@ impl Uptime {
             database,
             analytics,
             tls: TlsConfigs::default(),
+            domains: Arc::new(DomainLookup::default()),
             manual_runs: Arc::new(Semaphore::new(MANUAL_RUNS)),
         }
     }

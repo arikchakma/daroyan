@@ -26,10 +26,16 @@ import {
   CHECK_KINDS,
   formatStreak,
   getCheckKind,
+  getCheckPayload,
+  getExpectDescription,
+  getOrigin,
   getRequestBody,
   getRequestDraft,
+  getUsableDraft,
   INTERVAL_OPTIONS,
+  isIpAddress,
   isRequestValid,
+  isTargetValid,
   RETRY_OPTIONS,
   STREAK_OPTIONS,
   TIMEOUT_OPTIONS,
@@ -49,45 +55,6 @@ const JSON_OP_OPTIONS = [
 ];
 
 const RECORD_OPTIONS = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'].map((record) => ({ value: record, label: record }));
-
-const HOST_PATTERN = /^[A-Za-z0-9._-]+$/;
-const HOST_PORT_PATTERN = /^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d{1,5}$/;
-const IP_PATTERN = /^([0-9.]+|[0-9A-Fa-f:]+)$/;
-
-function getTargetValid(kind: CheckKind, target: string) {
-  const value = target.trim();
-  switch (kind) {
-    case 'http':
-      return /^https?:\/\/\S+$/.test(value);
-    case 'tcp':
-    case 'udp':
-      return HOST_PORT_PATTERN.test(value);
-    case 'ping':
-      return HOST_PATTERN.test(value) || IP_PATTERN.test(value);
-    case 'dns':
-      return HOST_PATTERN.test(value) && /[A-Za-z]/.test(value);
-  }
-}
-
-function getPayload(kind: CheckKind, httpBody: string | null, payload: string) {
-  if (kind === 'http') {
-    return httpBody;
-  }
-  if (kind === 'udp') {
-    return payload.trim() || null;
-  }
-  return null;
-}
-
-function getExpectDescription(kind: CheckKind) {
-  if (kind === 'dns') {
-    return 'The check fails when the record does not resolve.';
-  }
-  if (kind === 'udp') {
-    return 'The check fails when no reply comes back before the timeout.';
-  }
-  return 'The check fails when the response does not match.';
-}
 
 type CheckFormProps = {
   check?: Schemas['UptimeCheck'];
@@ -125,7 +92,9 @@ function CheckFormBody(props: CheckFormBodyProps) {
   const [target, setTarget] = useState(check?.target ?? '');
   const [method, setMethod] = useState(check?.method ?? 'GET');
   const [expectedStatus, setExpectedStatus] = useState(check?.expected_status?.toString() ?? '');
-  const [bodyContains, setBodyContains] = useState(check?.body_contains ?? '');
+  const [expectTexts, setExpectTexts] = useState<Partial<Record<CheckKind, string>>>(() =>
+    check ? { [getCheckKind(check.kind)]: check.body_contains ?? '' } : {},
+  );
   const [bodyExcludes, setBodyExcludes] = useState(check?.body_excludes ?? '');
   const [jsonPath, setJsonPath] = useState(check?.json_path ?? '');
   const [jsonOp, setJsonOp] = useState(check?.json_op ?? 'equals');
@@ -142,18 +111,24 @@ function CheckFormBody(props: CheckFormBodyProps) {
 
   const status = readOptionalNumber(expectedStatus);
   const isStatusValid = status === null || (Number.isInteger(status) && status >= 100 && status <= 599);
-  const isTargetValid = getTargetValid(kind, target);
+  const hasValidTarget = isTargetValid(kind, target);
+  const isJsonPathValid = /^\$/.test(jsonPath.trim());
   const hasJsonPath = !!jsonPath.trim();
-  const isJsonValid = !hasJsonPath || (/^\$/.test(jsonPath.trim()) && !!jsonValue.trim());
-  const isResolverValid = !dnsResolver.trim() || IP_PATTERN.test(dnsResolver.trim());
+  const isJsonNumberValid = !['below', 'above'].includes(jsonOp) || Number.isFinite(Number(jsonValue.trim()));
+  const isJsonValid = !hasJsonPath || (isJsonPathValid && !!jsonValue.trim() && isJsonNumberValid);
+  const isResolverValid = !dnsResolver.trim() || isIpAddress(dnsResolver.trim());
   const isHttp = kind === 'http';
   const hasExpectText = isHttp || kind === 'dns' || kind === 'udp';
+  const bodyContains = expectTexts[kind] ?? '';
+  const setBodyContains = (text: string) => setExpectTexts({ ...expectTexts, [kind]: text });
+  const canKeepSaved = check?.kind === 'http' && getOrigin(check.target) === getOrigin(target);
+  const usableRequest = getUsableDraft(request, canKeepSaved);
 
   const timeout = Math.min(timeoutSecs, intervalSecs - 1);
   const retryOptions = RETRY_OPTIONS.filter((option) => option.value > timeout && option.value <= intervalSecs);
   const retry = retryOptions.some((option) => option.value === retrySecs) ? retrySecs : retryOptions[0].value;
 
-  const requestBody = getRequestBody(request, method);
+  const requestBody = getRequestBody(usableRequest, method);
   const body: UptimeCheckInput = {
     name: name.trim(),
     kind,
@@ -169,7 +144,7 @@ function CheckFormBody(props: CheckFormBodyProps) {
     dns_resolver: kind === 'dns' ? dnsResolver.trim() || null : null,
     headers: isHttp ? requestBody.headers : [],
     auth: isHttp ? requestBody.auth : null,
-    request_body: getPayload(kind, requestBody.request_body, payload),
+    request_body: getCheckPayload(kind, requestBody.request_body, payload),
     follow_redirects: requestBody.follow_redirects,
     accept_invalid_certs: isHttp && requestBody.accept_invalid_certs,
     interval_secs: intervalSecs,
@@ -215,8 +190,8 @@ function CheckFormBody(props: CheckFormBodyProps) {
     meta: { errorMessage: 'The check could not be saved' },
   });
 
-  const isOptionsValid = !isHttp || (isJsonValid && isRequestValid(request));
-  const canSave = !!body.name && isTargetValid && isStatusValid && isResolverValid && isOptionsValid;
+  const isOptionsValid = !isHttp || (isJsonValid && isRequestValid(usableRequest));
+  const canSave = !!body.name && hasValidTarget && isStatusValid && isResolverValid && isOptionsValid;
   const snapshot = JSON.stringify(body);
   const [savedSnapshot] = useState(snapshot);
   const isSaving = create.isPending || update.isPending || createRule.isPending;
@@ -308,7 +283,7 @@ function CheckFormBody(props: CheckFormBodyProps) {
                         value={target}
                         onValueChange={setTarget}
                         placeholder="https://api.example.com/health"
-                        aria-invalid={(!!target && !isTargetValid) || undefined}
+                        aria-invalid={(!!target && !hasValidTarget) || undefined}
                         className="font-mono"
                         required
                       />
@@ -317,7 +292,7 @@ function CheckFormBody(props: CheckFormBodyProps) {
                 </div>
               )}
               {kind === 'tcp' && (
-                <TargetField label="Host and Port" value={target} onValueChange={setTarget} placeholder="smtp.example.com:587" isValid={isTargetValid} />
+                <TargetField label="Host and Port" value={target} onValueChange={setTarget} placeholder="smtp.example.com:587" isValid={hasValidTarget} />
               )}
               {kind === 'ping' && (
                 <TargetField
@@ -326,13 +301,13 @@ function CheckFormBody(props: CheckFormBodyProps) {
                   value={target}
                   onValueChange={setTarget}
                   placeholder="example.com"
-                  isValid={isTargetValid}
+                  isValid={hasValidTarget}
                 />
               )}
               {kind === 'dns' && (
                 <div className="flex flex-col gap-1.5">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_7.5rem_12.5rem]">
-                    <TargetField label="Host" value={target} onValueChange={setTarget} placeholder="example.com" isValid={isTargetValid} />
+                    <TargetField label="Host" value={target} onValueChange={setTarget} placeholder="example.com" isValid={hasValidTarget} />
                     <SelectField label="Record" value={dnsRecord} onValueChange={(value) => setDnsRecord(value ?? 'A')} items={RECORD_OPTIONS} />
                     <FieldRow label="Resolver">
                       {({ inputId }) => (
@@ -360,7 +335,7 @@ function CheckFormBody(props: CheckFormBodyProps) {
                       value={target}
                       onValueChange={setTarget}
                       placeholder="game.example.com:27015"
-                      isValid={isTargetValid}
+                      isValid={hasValidTarget}
                     />
                     <FieldRow label="Send">
                       {({ inputId }) => (
@@ -376,7 +351,7 @@ function CheckFormBody(props: CheckFormBodyProps) {
             </div>
           </FormSection>
 
-          {isHttp && <RequestSection method={method} draft={request} onChange={setRequest} />}
+          {isHttp && <RequestSection method={method} draft={request} canKeepSaved={canKeepSaved} onChange={setRequest} />}
 
           {isHttp && (
             <FormSection title="Expect" description={getExpectDescription(kind)}>
@@ -416,7 +391,7 @@ function CheckFormBody(props: CheckFormBodyProps) {
                       onValueChange={setJsonPath}
                       placeholder="$.status"
                       maxLength={200}
-                      aria-invalid={(hasJsonPath && !/^\$/.test(jsonPath.trim())) || undefined}
+                      aria-invalid={(hasJsonPath && !isJsonPathValid) || undefined}
                       className="font-mono"
                     />
                     <Select.Root items={JSON_OP_OPTIONS} value={jsonOp} onValueChange={(value) => setJsonOp((value as string | null) ?? 'equals')}>
@@ -441,7 +416,7 @@ function CheckFormBody(props: CheckFormBodyProps) {
                       onValueChange={setJsonValue}
                       placeholder="ok"
                       maxLength={200}
-                      aria-invalid={(hasJsonPath && !jsonValue.trim()) || undefined}
+                      aria-invalid={(hasJsonPath && (!jsonValue.trim() || !isJsonNumberValid)) || undefined}
                     />
                   </div>
                   <p className="text-caption text-text-secondary">
@@ -462,7 +437,7 @@ function CheckFormBody(props: CheckFormBodyProps) {
                   {({ inputId, hintId }) => (
                     <Input
                       id={inputId}
-                      aria-describedby={hintId}
+                      aria-describedby={kind === 'dns' ? hintId : undefined}
                       value={bodyContains}
                       onValueChange={setBodyContains}
                       placeholder={kind === 'dns' ? 'Any answer' : 'Any reply'}
@@ -533,7 +508,6 @@ function CheckFormBody(props: CheckFormBodyProps) {
           </FormSection>
         </form>
       </div>
-
     </div>
   );
 }

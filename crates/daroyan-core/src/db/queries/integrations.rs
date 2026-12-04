@@ -1,5 +1,7 @@
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, DbErr, EntityTrait, QueryOrder};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, DbErr, EntityTrait, QueryOrder, TransactionTrait,
+};
 use serde_json::{Value, json};
 
 use crate::db::Database;
@@ -87,15 +89,17 @@ impl Database {
             .into_iter()
             .filter(|integration| integration.config.get(SEALED).is_none())
             .collect();
+        let txn = self.conn.begin().await?;
         for integration in &plain {
             ActiveModel {
                 id: Set(integration.id.clone()),
                 config: Set(seal_config(integration.config.clone())),
                 ..Default::default()
             }
-            .update(&self.conn)
+            .update(&txn)
             .await?;
         }
+        txn.commit().await?;
         Ok(plain.len())
     }
 

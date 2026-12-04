@@ -22,7 +22,7 @@ use crate::db::entities::servers::Model as Server;
 use crate::db::entities::uptime_checks::Model as UptimeCheck;
 use crate::error::Result;
 use crate::servers::report::LastReport;
-use crate::uptime::domain::{get_check_host, get_registered_domain};
+use crate::uptime::domain::{check_host, registered_domain};
 use crate::uptime::probe::STATUS_UP;
 
 const TREND_WINDOW_MS: i64 = 6 * 3_600_000;
@@ -382,8 +382,8 @@ impl FactSources<'_> {
                 let Some(check) = self.check else { return Ok(AlertFacts::None) };
 
                 AlertFacts::Cert(CertFacts {
-                    domain: get_check_host(check)
-                        .and_then(|host| get_registered_domain(&host))
+                    domain: check_host(check)
+                        .and_then(|host| registered_domain(&host))
                         .unwrap_or_else(|| check.target.clone()),
                     expires_at: check.domain_expires_at,
                     expiry: Expiry::Domain,

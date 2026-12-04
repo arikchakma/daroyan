@@ -23,7 +23,7 @@ use crate::error::{Error, Result};
 use crate::incidents::{
     AffectedComponent, KIND_MAINTENANCE, RelatedItem, SCHEDULED, read_json,
 };
-use crate::uptime::domain::{get_check_host, get_registered_domain};
+use crate::uptime::domain::{check_host, registered_domain};
 
 const DAY_MS: i64 = 86_400_000;
 const WINDOW_MS: i64 = 30 * DAY_MS;
@@ -256,8 +256,7 @@ fn list_expiring_domains(checks: &[UptimeCheck], now_ms: i64) -> Vec<UpcomingIte
                 return None;
             }
 
-            let domain =
-                get_check_host(check).and_then(|host| get_registered_domain(&host))?;
+            let domain = check_host(check).and_then(|host| registered_domain(&host))?;
             if !seen.insert(domain.clone()) {
                 return None;
             }

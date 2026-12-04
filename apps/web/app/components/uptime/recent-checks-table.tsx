@@ -7,15 +7,7 @@ import { UptimeStatusBadge } from '~/components/uptime/uptime-status-badge';
 import { useDataTable } from '~/hooks/use-data-table';
 import type { DataTableFeatures } from '~/lib/table';
 import { formatEventTime } from '~/utils/format';
-import { formatMs, formatPercent } from '~/utils/uptime';
-
-function getReplies(result: Schemas['UptimeResult']) {
-  if (result.packet_loss === null || result.packet_loss === undefined) {
-    return '';
-  }
-  const replies = Math.round(PINGS * (1 - result.packet_loss / 100));
-  return `${replies} of ${PINGS} replies`;
-}
+import { formatMs, formatPacketLoss, getPingReplies } from '~/utils/uptime';
 
 function getTimings(result: Schemas['UptimeResult']) {
   return [
@@ -29,8 +21,6 @@ function getTimings(result: Schemas['UptimeResult']) {
 }
 
 type ResultRow = Schemas['UptimeResult'] & { id: string };
-
-const PINGS = 3;
 
 const resultHelper = createColumnHelper<DataTableFeatures, ResultRow>();
 
@@ -67,7 +57,7 @@ export function RecentChecksTable(props: RecentChecksTableProps) {
               <span className="block truncate text-text-secondary">{row.original.error}</span>
             ) : (
               <span className="block truncate text-text-tertiary">
-                {isPing ? getReplies(row.original) : getTimings(row.original)}
+                {isPing ? getPingReplies(row.original.packet_loss) : getTimings(row.original)}
               </span>
             ),
         }),
@@ -76,7 +66,7 @@ export function RecentChecksTable(props: RecentChecksTableProps) {
               header: 'Loss',
               enableSorting: false,
               meta: { width: 80 },
-              cell: ({ getValue }) => formatPercent(getValue()),
+              cell: ({ getValue }) => formatPacketLoss(getValue()),
             })
           : resultHelper.accessor('code', {
               header: 'Code',
