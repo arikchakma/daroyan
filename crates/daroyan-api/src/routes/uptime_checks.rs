@@ -584,7 +584,6 @@ async fn update_uptime_check(
     let fields = read_fields(body, &saved)?;
     let check = state.database.update_uptime_check(&check_id, fields).await?;
     if check.target != existing.target || check.kind != existing.kind {
-        state.database.clear_domain_expiry(&check_id).await?;
         spawn_domain_refresh(state.uptime.clone(), check.clone());
     }
     Ok(Json(to_view(&state, check, DETAIL_DAYS).await?))

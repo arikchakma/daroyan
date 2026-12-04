@@ -12,7 +12,7 @@ use crate::secrets::{has_secret_key, open, seal};
 const SEALED: &str = "sealed";
 
 fn seal_config(config: Value) -> Value {
-    if !has_secret_key() || config.get(SEALED).is_some() {
+    if !has_secret_key() {
         return config;
     }
     match seal(&config.to_string()) {

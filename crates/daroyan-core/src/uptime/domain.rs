@@ -215,12 +215,11 @@ pub async fn refresh_domains(uptime: &Uptime) -> crate::error::Result<()> {
 
 pub fn spawn_domain_refresh(uptime: Uptime, check: UptimeCheck) {
     tokio::spawn(async move {
-        let Some(domain) = check_host(&check).and_then(|host| registered_domain(&host))
-        else {
-            return;
-        };
-
-        let expires_at = uptime.domains.find_expiry(&domain).await;
+        let expires_at =
+            match check_host(&check).and_then(|host| registered_domain(&host)) {
+                Some(domain) => uptime.domains.find_expiry(&domain).await,
+                None => None,
+            };
         if let Err(error) = uptime
             .database
             .set_domain_expiry(vec![check.id.clone()], expires_at, Utc::now())

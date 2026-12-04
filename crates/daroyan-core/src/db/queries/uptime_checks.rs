@@ -85,18 +85,6 @@ impl Database {
             .map(|_| ())
     }
 
-    pub async fn clear_domain_expiry(&self, id: &UptimeCheckId) -> Result<(), DbErr> {
-        ActiveModel {
-            id: Set(id.to_string()),
-            domain_expires_at: Set(None),
-            domain_checked_at: Set(None),
-            ..Default::default()
-        }
-        .update(&self.conn)
-        .await
-        .map(|_| ())
-    }
-
     pub async fn delete_uptime_check(&self, id: &UptimeCheckId) -> Result<bool, DbErr> {
         let txn = self.conn.begin().await?;
         uptime_outages::Entity::delete_many()

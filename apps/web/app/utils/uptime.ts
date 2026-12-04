@@ -327,15 +327,6 @@ function getNamedHeaders(draft: RequestDraft) {
   return draft.headers.filter((header) => header.name.trim());
 }
 
-export function isHeaderName(name: string) {
-  const lower = name.trim().toLowerCase();
-  if (BLOCKED_HEADERS.includes(lower) || lower.startsWith('proxy-')) {
-    return false;
-  }
-
-  return /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(lower);
-}
-
 export function isHeaderNameValid(header: HeaderDraft, draft: RequestDraft) {
   const name = header.name.trim().toLowerCase();
   if (!name) {
@@ -343,9 +334,10 @@ export function isHeaderNameValid(header: HeaderDraft, draft: RequestDraft) {
   }
 
   const count = draft.headers.filter((item) => item.name.trim().toLowerCase() === name).length;
+  const isBlocked = BLOCKED_HEADERS.includes(name) || name.startsWith('proxy-');
   const isTwiceAuthorization = name === 'authorization' && draft.authKind !== 'none';
 
-  return isHeaderName(name) && count === 1 && !isTwiceAuthorization;
+  return /^[!#$%&'*+.^_`|~0-9a-z-]+$/.test(name) && !isBlocked && count === 1 && !isTwiceAuthorization;
 }
 
 function isHeaderValid(header: HeaderDraft, draft: RequestDraft) {

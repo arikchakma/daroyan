@@ -120,11 +120,10 @@ struct Request<'a> {
 }
 
 fn to_header(name: &str, value: &str) -> Result<(HeaderName, HeaderValue), Failure> {
-    let name = HeaderName::from_bytes(name.as_bytes())
-        .map_err(|_| Failure::new(format!("{name} is not a valid header name")))?;
-    let value = HeaderValue::from_str(value)
-        .map_err(|_| Failure::new(format!("The {name} header value is not valid")))?;
-    Ok((name, value))
+    HeaderName::from_bytes(name.as_bytes())
+        .ok()
+        .zip(HeaderValue::from_str(value).ok())
+        .ok_or_else(|| Failure::new(format!("The {name} header is not valid")))
 }
 
 fn list_headers(
