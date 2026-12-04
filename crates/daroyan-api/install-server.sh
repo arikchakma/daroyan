@@ -79,6 +79,10 @@ EOF
   chmod 600 "$ENV_FILE"
 fi
 
+if ! grep -qs '^SECRET_KEY=' "$ENV_FILE"; then
+  echo "SECRET_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '\n')" >> "$ENV_FILE"
+fi
+
 if grep -qs "^\(DATABASE_URL\|DUCKDB_PATH\)=.*$OLD_DATA_DIR\(/\|\$\)" "$ENV_FILE"; then
   systemctl stop daroyan-api >/dev/null 2>&1 || true
   for name in daroyan.db daroyan.db-wal daroyan.db-shm daroyan.duckdb daroyan.duckdb.wal; do
@@ -103,6 +107,8 @@ Wants=network-online.target
 [Service]
 User=$API_USER
 NoNewPrivileges=yes
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
 EnvironmentFile=$ENV_FILE
 ExecStart=/usr/local/bin/daroyan-api
 Restart=on-failure

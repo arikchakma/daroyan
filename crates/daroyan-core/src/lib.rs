@@ -14,6 +14,7 @@ pub mod incidents;
 pub mod limits;
 pub mod net;
 pub mod rich_text;
+pub mod secrets;
 pub mod servers;
 pub mod time;
 pub mod token;

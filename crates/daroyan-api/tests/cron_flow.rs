@@ -76,6 +76,7 @@ async fn tracks_runs_failures_misses_and_timeouts() {
         discord_client_secret: None,
         telegram_bot_token: None,
         allow_private_targets: true,
+        secret_key: None,
     })
     .await
     .unwrap();

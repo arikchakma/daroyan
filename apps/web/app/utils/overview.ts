@@ -27,7 +27,7 @@ export function getUpcomingHref(item: Schemas['UpcomingItem']) {
   if (item.kind === 'disk_full') {
     return `/servers/${item.target_id}`;
   }
-  if (item.kind === 'cert_expiry') {
+  if (item.kind === 'cert_expiry' || item.kind === 'domain_expiry') {
     return `/uptime/${item.target_id}`;
   }
   if (item.kind === 'maintenance') {
@@ -42,6 +42,9 @@ export function getUpcomingIcon(kind: Schemas['UpcomingKind']): IconName {
   }
   if (kind === 'cert_expiry') {
     return 'lock';
+  }
+  if (kind === 'domain_expiry') {
+    return 'globe';
   }
   if (kind === 'maintenance') {
     return 'calendar';

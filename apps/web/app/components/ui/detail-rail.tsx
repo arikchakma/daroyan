@@ -26,6 +26,7 @@ export function Stat(props: StatProps) {
 const STRIP_COLUMNS = {
   4: 'grid-cols-2 @lg:grid-cols-4',
   6: 'grid-cols-3 @3xl:grid-cols-6',
+  7: 'grid-cols-4 @3xl:grid-cols-7 @3xl:[&>*]:px-3',
 };
 
 type StatStripProps = {

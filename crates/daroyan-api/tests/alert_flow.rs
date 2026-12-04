@@ -67,6 +67,7 @@ async fn fires_and_resolves_alerts_through_a_webhook() {
         discord_client_secret: None,
         telegram_bot_token: None,
         allow_private_targets: true,
+        secret_key: None,
     })
     .await
     .unwrap();

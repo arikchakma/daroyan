@@ -1,4 +1,10 @@
+pub mod dns;
+pub mod domain;
+pub mod http;
+pub mod icmp;
+pub mod options;
 pub mod probe;
+pub mod udp;
 
 pub use reqwest::Url;
 
@@ -6,7 +12,6 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::DateTime;
-use rustls::ClientConfig;
 use std::sync::Arc;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
@@ -22,7 +27,7 @@ use crate::db::ids::UptimeCheckId;
 use crate::error::{Error, ErrorName, Result};
 use crate::id::{Prefix, new_id};
 use crate::uptime::probe::{
-    Probe, STATUS_CONFIRMING, STATUS_DOWN, STATUS_UP, build_tls_config, run_probe,
+    Probe, STATUS_CONFIRMING, STATUS_DOWN, STATUS_UP, TlsConfigs, run_probe,
 };
 
 const TICK: Duration = Duration::from_secs(1);
@@ -32,7 +37,7 @@ const MANUAL_RUNS: usize = 8;
 pub struct Uptime {
     pub database: Database,
     pub analytics: Analytics,
-    pub tls: Arc<ClientConfig>,
+    pub tls: TlsConfigs,
     manual_runs: Arc<Semaphore>,
 }
 
@@ -41,7 +46,7 @@ impl Uptime {
         Self {
             database,
             analytics,
-            tls: build_tls_config(),
+            tls: TlsConfigs::default(),
             manual_runs: Arc::new(Semaphore::new(MANUAL_RUNS)),
         }
     }

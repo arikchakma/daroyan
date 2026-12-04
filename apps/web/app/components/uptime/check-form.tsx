@@ -12,23 +12,82 @@ import { Input } from '~/components/ui/input';
 import { PageBar } from '~/components/ui/page-bar';
 import { SaveBar } from '~/components/ui/save-bar';
 import { Switch } from '~/components/ui/switch';
+import { Segmented } from '~/components/ui/segmented';
+import { Select } from '~/components/ui/select';
 import { CheckRules, getCheckRules } from '~/components/uptime/check-rules';
+import { RequestSection } from '~/components/uptime/request-section';
 import { queryClient } from '~/lib/query-client';
 import { toast } from '~/lib/toast';
 import { alertRuleQueries, createAlertRuleOptions, integrationQueries } from '~/queries/alerts';
 import { createUptimeCheckOptions, updateUptimeCheckOptions, uptimeCheckQueries } from '~/queries/uptime';
 import type { UptimeCheckInput } from '~/queries/uptime';
 import { joinNames } from '~/utils/format';
-import { formatStreak, INTERVAL_OPTIONS, RETRY_OPTIONS, STREAK_OPTIONS, TIMEOUT_OPTIONS } from '~/utils/uptime';
+import {
+  CHECK_KINDS,
+  formatStreak,
+  getCheckKind,
+  getRequestBody,
+  getRequestDraft,
+  INTERVAL_OPTIONS,
+  isRequestValid,
+  RETRY_OPTIONS,
+  STREAK_OPTIONS,
+  TIMEOUT_OPTIONS,
+} from '~/utils/uptime';
+import type { CheckKind } from '~/utils/uptime';
 
-type CheckKind = 'http' | 'tcp';
+const METHOD_OPTIONS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].map((method) => ({
+  value: method,
+  label: method,
+}));
 
-const KINDS: { value: CheckKind; label: string }[] = [
-  { value: 'http', label: 'HTTP' },
-  { value: 'tcp', label: 'TCP Port' },
+const JSON_OP_OPTIONS = [
+  { value: 'equals', label: 'Equals' },
+  { value: 'contains', label: 'Contains' },
+  { value: 'below', label: 'Below' },
+  { value: 'above', label: 'Above' },
 ];
 
-const METHOD_OPTIONS = ['GET', 'HEAD', 'POST'].map((method) => ({ value: method, label: method }));
+const RECORD_OPTIONS = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'].map((record) => ({ value: record, label: record }));
+
+const HOST_PATTERN = /^[A-Za-z0-9._-]+$/;
+const HOST_PORT_PATTERN = /^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d{1,5}$/;
+const IP_PATTERN = /^([0-9.]+|[0-9A-Fa-f:]+)$/;
+
+function getTargetValid(kind: CheckKind, target: string) {
+  const value = target.trim();
+  switch (kind) {
+    case 'http':
+      return /^https?:\/\/\S+$/.test(value);
+    case 'tcp':
+    case 'udp':
+      return HOST_PORT_PATTERN.test(value);
+    case 'ping':
+      return HOST_PATTERN.test(value) || IP_PATTERN.test(value);
+    case 'dns':
+      return HOST_PATTERN.test(value) && /[A-Za-z]/.test(value);
+  }
+}
+
+function getPayload(kind: CheckKind, httpBody: string | null, payload: string) {
+  if (kind === 'http') {
+    return httpBody;
+  }
+  if (kind === 'udp') {
+    return payload.trim() || null;
+  }
+  return null;
+}
+
+function getExpectDescription(kind: CheckKind) {
+  if (kind === 'dns') {
+    return 'The check fails when the record does not resolve.';
+  }
+  if (kind === 'udp') {
+    return 'The check fails when no reply comes back before the timeout.';
+  }
+  return 'The check fails when the response does not match.';
+}
 
 type CheckFormProps = {
   check?: Schemas['UptimeCheck'];
@@ -58,14 +117,23 @@ function CheckFormBody(props: CheckFormBodyProps) {
   const { check, onDiscard } = props;
 
   const formRef = useRef<HTMLFormElement>(null);
+  const jsonLabelId = useId();
   const navigate = useNavigate();
 
   const [name, setName] = useState(check?.name ?? '');
-  const [kind, setKind] = useState<CheckKind>(check?.kind === 'tcp' ? 'tcp' : 'http');
+  const [kind, setKind] = useState<CheckKind>(getCheckKind(check?.kind ?? 'http'));
   const [target, setTarget] = useState(check?.target ?? '');
   const [method, setMethod] = useState(check?.method ?? 'GET');
   const [expectedStatus, setExpectedStatus] = useState(check?.expected_status?.toString() ?? '');
   const [bodyContains, setBodyContains] = useState(check?.body_contains ?? '');
+  const [bodyExcludes, setBodyExcludes] = useState(check?.body_excludes ?? '');
+  const [jsonPath, setJsonPath] = useState(check?.json_path ?? '');
+  const [jsonOp, setJsonOp] = useState(check?.json_op ?? 'equals');
+  const [jsonValue, setJsonValue] = useState(check?.json_value ?? '');
+  const [dnsRecord, setDnsRecord] = useState(check?.dns_record ?? 'A');
+  const [dnsResolver, setDnsResolver] = useState(check?.dns_resolver ?? '');
+  const [payload, setPayload] = useState(check?.kind === 'udp' ? (check.request_body ?? '') : '');
+  const [request, setRequest] = useState(() => getRequestDraft(check));
   const [intervalSecs, setIntervalSecs] = useState(check?.interval_secs ?? 60);
   const [timeoutSecs, setTimeoutSecs] = useState(check?.timeout_secs ?? 10);
   const [failureThreshold, setFailureThreshold] = useState(check?.failure_threshold ?? 3);
@@ -74,20 +142,36 @@ function CheckFormBody(props: CheckFormBodyProps) {
 
   const status = readOptionalNumber(expectedStatus);
   const isStatusValid = status === null || (Number.isInteger(status) && status >= 100 && status <= 599);
-  const isTargetValid =
-    kind === 'http' ? /^https?:\/\/\S+$/.test(target.trim()) : /^[^\s:]+:\d{1,5}$/.test(target.trim());
+  const isTargetValid = getTargetValid(kind, target);
+  const hasJsonPath = !!jsonPath.trim();
+  const isJsonValid = !hasJsonPath || (/^\$/.test(jsonPath.trim()) && !!jsonValue.trim());
+  const isResolverValid = !dnsResolver.trim() || IP_PATTERN.test(dnsResolver.trim());
+  const isHttp = kind === 'http';
+  const hasExpectText = isHttp || kind === 'dns' || kind === 'udp';
 
   const timeout = Math.min(timeoutSecs, intervalSecs - 1);
   const retryOptions = RETRY_OPTIONS.filter((option) => option.value > timeout && option.value <= intervalSecs);
   const retry = retryOptions.some((option) => option.value === retrySecs) ? retrySecs : retryOptions[0].value;
 
+  const requestBody = getRequestBody(request, method);
   const body: UptimeCheckInput = {
     name: name.trim(),
     kind,
     target: target.trim(),
-    method,
-    expected_status: kind === 'http' ? status : null,
-    body_contains: kind === 'http' ? bodyContains.trim() || null : null,
+    method: isHttp ? method : 'GET',
+    expected_status: isHttp ? status : null,
+    body_contains: hasExpectText ? bodyContains.trim() || null : null,
+    body_excludes: isHttp ? bodyExcludes.trim() || null : null,
+    json_path: isHttp && hasJsonPath ? jsonPath.trim() : null,
+    json_op: isHttp && hasJsonPath ? jsonOp : null,
+    json_value: isHttp && hasJsonPath ? jsonValue.trim() : null,
+    dns_record: kind === 'dns' ? dnsRecord : null,
+    dns_resolver: kind === 'dns' ? dnsResolver.trim() || null : null,
+    headers: isHttp ? requestBody.headers : [],
+    auth: isHttp ? requestBody.auth : null,
+    request_body: getPayload(kind, requestBody.request_body, payload),
+    follow_redirects: requestBody.follow_redirects,
+    accept_invalid_certs: isHttp && requestBody.accept_invalid_certs,
     interval_secs: intervalSecs,
     timeout_secs: timeout,
     paused: check?.paused ?? false,
@@ -131,7 +215,8 @@ function CheckFormBody(props: CheckFormBodyProps) {
     meta: { errorMessage: 'The check could not be saved' },
   });
 
-  const canSave = !!body.name && isTargetValid && isStatusValid;
+  const isOptionsValid = !isHttp || (isJsonValid && isRequestValid(request));
+  const canSave = !!body.name && isTargetValid && isStatusValid && isResolverValid && isOptionsValid;
   const snapshot = JSON.stringify(body);
   const [savedSnapshot] = useState(snapshot);
   const isSaving = create.isPending || update.isPending || createRule.isPending;
@@ -208,25 +293,12 @@ function CheckFormBody(props: CheckFormBodyProps) {
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="text-body font-medium">Type</span>
                   <span className="text-body text-text-secondary">
-                    {kind === 'http' ? 'Sends a request and reads the response.' : 'Opens a connection to the port.'}
+                    {CHECK_KINDS.find((item) => item.value === kind)?.description}
                   </span>
                 </div>
-                <div role="radiogroup" aria-label="Type" className="flex items-center gap-1">
-                  {KINDS.map((item) => (
-                    <button
-                      key={item.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={kind === item.value}
-                      onClick={() => setKind(item.value)}
-                      className="h-7 rounded-md px-2.5 text-body text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-text-link/40 aria-checked:bg-surface-fill aria-checked:font-medium aria-checked:text-text-primary"
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
+                <Segmented label="Type" value={kind} items={CHECK_KINDS} onValueChange={setKind} />
               </div>
-              {kind === 'http' ? (
+              {kind === 'http' && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-[7rem_1fr]">
                   <SelectField label="Method" value={method} onValueChange={(value) => setMethod(value ?? 'GET')} items={METHOD_OPTIONS} />
                   <FieldRow label="URL">
@@ -243,46 +315,157 @@ function CheckFormBody(props: CheckFormBodyProps) {
                     )}
                   </FieldRow>
                 </div>
-              ) : (
-                <FieldRow label="Host and Port">
-                  {({ inputId }) => (
-                    <Input
-                      id={inputId}
+              )}
+              {kind === 'tcp' && (
+                <TargetField label="Host and Port" value={target} onValueChange={setTarget} placeholder="smtp.example.com:587" isValid={isTargetValid} />
+              )}
+              {kind === 'ping' && (
+                <TargetField
+                  label="Host"
+                  hint="A host name or an IP address."
+                  value={target}
+                  onValueChange={setTarget}
+                  placeholder="example.com"
+                  isValid={isTargetValid}
+                />
+              )}
+              {kind === 'dns' && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_7.5rem_12.5rem]">
+                    <TargetField label="Host" value={target} onValueChange={setTarget} placeholder="example.com" isValid={isTargetValid} />
+                    <SelectField label="Record" value={dnsRecord} onValueChange={(value) => setDnsRecord(value ?? 'A')} items={RECORD_OPTIONS} />
+                    <FieldRow label="Resolver">
+                      {({ inputId }) => (
+                        <Input
+                          id={inputId}
+                          value={dnsResolver}
+                          onValueChange={setDnsResolver}
+                          placeholder="System resolver"
+                          aria-invalid={!isResolverValid || undefined}
+                          className="font-mono"
+                        />
+                      )}
+                    </FieldRow>
+                  </div>
+                  <p className="text-caption text-text-secondary">
+                    Leave the resolver empty to use the server’s own, or enter one like 1.1.1.1.
+                  </p>
+                </div>
+              )}
+              {kind === 'udp' && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_18.75rem]">
+                    <TargetField
+                      label="Host and Port"
                       value={target}
                       onValueChange={setTarget}
-                      placeholder="smtp.example.com:587"
-                      aria-invalid={(!!target && !isTargetValid) || undefined}
-                      className="font-mono"
-                      required
+                      placeholder="game.example.com:27015"
+                      isValid={isTargetValid}
                     />
-                  )}
-                </FieldRow>
+                    <FieldRow label="Send">
+                      {({ inputId }) => (
+                        <Input id={inputId} value={payload} onValueChange={setPayload} placeholder="Nothing" maxLength={1000} className="font-mono" />
+                      )}
+                    </FieldRow>
+                  </div>
+                  <p className="text-caption text-text-secondary">
+                    Many UDP services only reply to a message they know, so add the text to send.
+                  </p>
+                </div>
               )}
             </div>
           </FormSection>
 
-          {kind === 'http' && (
-            <FormSection title="Expect" description="The check fails when the response does not match.">
-              <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
-                <FieldRow label="Status">
-                  {({ inputId }) => (
+          {isHttp && <RequestSection method={method} draft={request} onChange={setRequest} />}
+
+          {isHttp && (
+            <FormSection title="Expect" description={getExpectDescription(kind)}>
+              <div className="flex flex-col gap-5 p-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <FieldRow label="Status">
+                    {({ inputId }) => (
+                      <Input
+                        id={inputId}
+                        inputMode="numeric"
+                        value={expectedStatus}
+                        onValueChange={(next) => setExpectedStatus(next.replace(/\D/g, ''))}
+                        placeholder="Any 2xx or 3xx"
+                        aria-invalid={!isStatusValid || undefined}
+                      />
+                    )}
+                  </FieldRow>
+                  <FieldRow label="Body Contains">
+                    {({ inputId }) => (
+                      <Input id={inputId} value={bodyContains} onValueChange={setBodyContains} placeholder="Any body" maxLength={200} />
+                    )}
+                  </FieldRow>
+                  <FieldRow label="Body Does Not Contain">
+                    {({ inputId }) => (
+                      <Input id={inputId} value={bodyExcludes} onValueChange={setBodyExcludes} placeholder="Maintenance mode" maxLength={200} />
+                    )}
+                  </FieldRow>
+                </div>
+                <div role="group" aria-labelledby={jsonLabelId} className="flex flex-col gap-1.5">
+                  <span id={jsonLabelId} className="text-body font-medium">
+                    JSON Value
+                  </span>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_8.75rem_1fr]">
                     <Input
-                      id={inputId}
-                      inputMode="numeric"
-                      value={expectedStatus}
-                      onValueChange={(next) => setExpectedStatus(next.replace(/\D/g, ''))}
-                      placeholder="Any 2xx or 3xx"
-                      aria-invalid={!isStatusValid || undefined}
+                      aria-label="JSONPath"
+                      value={jsonPath}
+                      onValueChange={setJsonPath}
+                      placeholder="$.status"
+                      maxLength={200}
+                      aria-invalid={(hasJsonPath && !/^\$/.test(jsonPath.trim())) || undefined}
+                      className="font-mono"
                     />
-                  )}
-                </FieldRow>
-                <FieldRow label="Body Contains">
-                  {({ inputId }) => (
+                    <Select.Root items={JSON_OP_OPTIONS} value={jsonOp} onValueChange={(value) => setJsonOp((value as string | null) ?? 'equals')}>
+                      <Select.Trigger aria-label="Comparison">
+                        <Select.Value />
+                      </Select.Trigger>
+                      <Select.Portal>
+                        <Select.Positioner>
+                          <Select.Popup>
+                            {JSON_OP_OPTIONS.map((option) => (
+                              <Select.Item key={option.value} value={option.value}>
+                                {option.label}
+                              </Select.Item>
+                            ))}
+                          </Select.Popup>
+                        </Select.Positioner>
+                      </Select.Portal>
+                    </Select.Root>
+                    <Input
+                      aria-label="Expected JSON value"
+                      value={jsonValue}
+                      onValueChange={setJsonValue}
+                      placeholder="ok"
+                      maxLength={200}
+                      aria-invalid={(hasJsonPath && !jsonValue.trim()) || undefined}
+                    />
+                  </div>
+                  <p className="text-caption text-text-secondary">
+                    Reads one value from a JSON body, like $.status or $.checks[0].healthy. Leave the path empty to skip it.
+                  </p>
+                </div>
+              </div>
+            </FormSection>
+          )}
+
+          {(kind === 'dns' || kind === 'udp') && (
+            <FormSection title="Expect" description={getExpectDescription(kind)}>
+              <div className="p-4">
+                <FieldRow
+                  label={kind === 'dns' ? 'Answer Contains' : 'Response Contains'}
+                  hint={kind === 'dns' ? 'Passes when one of the answers contains this text, like an IP address or a mail host.' : undefined}
+                >
+                  {({ inputId, hintId }) => (
                     <Input
                       id={inputId}
+                      aria-describedby={hintId}
                       value={bodyContains}
                       onValueChange={setBodyContains}
-                      placeholder="Any body"
+                      placeholder={kind === 'dns' ? 'Any answer' : 'Any reply'}
                       maxLength={200}
                     />
                   )}
@@ -352,6 +535,36 @@ function CheckFormBody(props: CheckFormBodyProps) {
       </div>
 
     </div>
+  );
+}
+
+type TargetFieldProps = {
+  label: string;
+  hint?: string;
+  value: string;
+  placeholder: string;
+  isValid: boolean;
+  onValueChange: (value: string) => void;
+};
+
+function TargetField(props: TargetFieldProps) {
+  const { label, hint, value, placeholder, isValid, onValueChange } = props;
+
+  return (
+    <FieldRow label={label} hint={hint}>
+      {({ inputId, hintId }) => (
+        <Input
+          id={inputId}
+          aria-describedby={hint ? hintId : undefined}
+          value={value}
+          onValueChange={onValueChange}
+          placeholder={placeholder}
+          aria-invalid={(!!value && !isValid) || undefined}
+          className="font-mono"
+          required
+        />
+      )}
+    </FieldRow>
   );
 }
 

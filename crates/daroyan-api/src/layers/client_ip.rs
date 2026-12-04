@@ -78,6 +78,7 @@ mod tests {
             discord_client_secret: None,
             telegram_bot_token: None,
             allow_private_targets: false,
+            secret_key: None,
         }
     }
 

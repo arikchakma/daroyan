@@ -25,6 +25,26 @@ pub struct Model {
     pub failure_threshold: i32,
     pub success_threshold: i32,
     pub retry_interval_secs: i32,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub request_body: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub secrets: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub body_excludes: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub json_path: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub json_op: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub json_value: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub dns_record: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub dns_resolver: Option<String>,
+    pub follow_redirects: bool,
+    pub accept_invalid_certs: bool,
+    pub domain_expires_at: Option<DateTimeUtc>,
+    pub domain_checked_at: Option<DateTimeUtc>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
     #[sea_orm(has_many)]

@@ -19,6 +19,7 @@ import {
   REMIND_OPTIONS,
   RESOLVE_OPTIONS,
   WINDOW_OPTIONS,
+  isExpiryKind,
 } from '~/utils/alerts';
 import { getUnitSuffix, joinNames, pluralize } from '~/utils/format';
 import { getAggregations, getDefaultAggregation, getMetricLimitUnit } from '~/utils/metrics';
@@ -121,6 +122,7 @@ export const TEMPLATES: RuleTemplate[] = [
     forSecs: 60,
   },
   { label: 'Certificate expiring', name: 'Certificate Expiring', kind: 'cert_days', critical: '7', warning: '14', forSecs: 0 },
+  { label: 'Domain expiring', name: 'Domain Expiring', kind: 'domain_days', critical: '14', warning: '30', forSecs: 0 },
   { label: 'Failing requests', name: 'Failing Requests', kind: 'trace_errors', critical: '5', warning: '2', forSecs: 0 },
   { label: 'Slow requests', name: 'Slow Requests', kind: 'trace_latency', critical: '1000', warning: '500', forSecs: 60 },
 ];
@@ -135,6 +137,7 @@ const DEFAULT_THRESHOLDS: Partial<Record<ConditionKind, string>> = {
   response_time: '1000',
   first_byte: '800',
   cert_days: '7',
+  domain_days: '14',
   logs: '10',
   login_new_ip: '30',
   login_after_failures: '10',
@@ -157,6 +160,7 @@ export const CONDITION_LABELS: Record<ConditionKind, string> = {
   response_time: 'Response time above a limit',
   first_byte: 'First byte above a limit',
   cert_days: 'Certificate expires soon',
+  domain_days: 'Domain expires soon',
   cron_missed: 'Cron missed a run',
   cron_failed: 'Cron failed',
   logs: 'Log lines match',
@@ -227,7 +231,7 @@ export function readRecovery(form: RuleFormState) {
     return null;
   }
 
-  const isBelow = form.kind === 'cert_days' || (form.kind === 'metric' && form.metricBelow);
+  const isBelow = isExpiryKind(form.kind) || (form.kind === 'metric' && form.metricBelow);
   const isSafe = isBelow ? recovery >= limit : recovery <= limit;
   return isSafe ? recovery : null;
 }
@@ -520,6 +524,7 @@ export function readCondition(form: RuleFormState): Schemas['Condition'] | undef
         group_by: form.metricGroupBy || null,
       };
     case 'cert_days':
+    case 'domain_days':
       return { kind, below: limit };
     case 'container_cpu':
     case 'container_memory':
@@ -600,7 +605,7 @@ function getRecoveryPresets(kind: ConditionKind, limit: number | null) {
     return [];
   }
 
-  if (kind === 'cert_days') {
+  if (isExpiryKind(kind)) {
     return [limit + 7, limit + 14];
   }
   if (getUnit(kind) === '%') {
@@ -610,7 +615,7 @@ function getRecoveryPresets(kind: ConditionKind, limit: number | null) {
 }
 
 function getRecoveryLabel(form: RuleFormState, value: number | null) {
-  const verb = form.kind === 'cert_days' ? 'Over' : 'Under';
+  const verb = isExpiryKind(form.kind) ? 'Over' : 'Under';
   const amount = value ?? readRecoveryLimit(form);
 
   return `${verb} ${amount === null ? 'the limit' : formatAmount(amount, getUnit(form.kind))}`;
@@ -628,7 +633,7 @@ export function getResolveDescription(kind: ConditionKind) {
     return 'How long it must stay healthy before it resolves';
   }
 
-  const side = kind === 'cert_days' ? 'over' : 'under';
+  const side = isExpiryKind(kind) ? 'over' : 'under';
   return `How long it must stay ${side} the limit before it resolves`;
 }
 

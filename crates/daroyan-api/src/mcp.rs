@@ -263,7 +263,7 @@ fn list_tool_defs() -> Vec<ToolDef> {
             "create_uptime_check",
             POST,
             "/v1/uptime-checks",
-            "Create an HTTP or TCP uptime check. For http the target is a URL; for tcp it is host:port."
+            "Create an uptime check. The kind is http (target is a URL), tcp or udp (host:port), ping (a host or IP) or dns (a host name, with dns_record and an optional dns_resolver IP). For http, headers and auth are write-only: send a header with a null value to keep its saved value."
         ),
         tool!(
             "update_uptime_check",

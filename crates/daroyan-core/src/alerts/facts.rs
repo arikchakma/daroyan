@@ -22,6 +22,7 @@ use crate::db::entities::servers::Model as Server;
 use crate::db::entities::uptime_checks::Model as UptimeCheck;
 use crate::error::Result;
 use crate::servers::report::LastReport;
+use crate::uptime::domain::{get_check_host, get_registered_domain};
 use crate::uptime::probe::STATUS_UP;
 
 const TREND_WINDOW_MS: i64 = 6 * 3_600_000;
@@ -131,6 +132,13 @@ pub struct CheckCount {
 pub struct CertFacts {
     pub domain: String,
     pub expires_at: Option<DateTime<Utc>>,
+    pub expiry: Expiry,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expiry {
+    Certificate,
+    Domain,
 }
 
 pub struct FactSources<'a> {
@@ -367,6 +375,18 @@ impl FactSources<'_> {
                         .and_then(|url| url.host_str().map(str::to_string))
                         .unwrap_or_else(|| check.target.clone()),
                     expires_at,
+                    expiry: Expiry::Certificate,
+                })
+            }
+            Condition::DomainDays { .. } => {
+                let Some(check) = self.check else { return Ok(AlertFacts::None) };
+
+                AlertFacts::Cert(CertFacts {
+                    domain: get_check_host(check)
+                        .and_then(|host| get_registered_domain(&host))
+                        .unwrap_or_else(|| check.target.clone()),
+                    expires_at: check.domain_expires_at,
+                    expiry: Expiry::Domain,
                 })
             }
             _ => AlertFacts::None,
@@ -464,6 +484,18 @@ mod tests {
             failure_threshold: 3,
             success_threshold: 2,
             retry_interval_secs: 30,
+            request_body: None,
+            secrets: None,
+            body_excludes: None,
+            json_path: None,
+            json_op: None,
+            json_value: None,
+            dns_record: None,
+            dns_resolver: None,
+            follow_redirects: true,
+            accept_invalid_certs: false,
+            domain_expires_at: None,
+            domain_checked_at: None,
             created_at: at(0, 0),
             updated_at: at(0, 0),
         }
@@ -674,6 +706,7 @@ mod tests {
             AlertFacts::Cert(CertFacts {
                 domain: "app.inboxjot.com".to_string(),
                 expires_at: Some(Utc.with_ymd_and_hms(2026, 11, 9, 23, 59, 0).unwrap()),
+                expiry: Expiry::Certificate,
             })
         );
 

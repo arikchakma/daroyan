@@ -126,6 +126,7 @@ async fn ingests_otlp_traces_and_groups_exceptions() {
         discord_client_secret: None,
         telegram_bot_token: None,
         allow_private_targets: true,
+        secret_key: None,
     })
     .await
     .unwrap();

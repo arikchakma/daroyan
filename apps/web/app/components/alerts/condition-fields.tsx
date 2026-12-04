@@ -15,6 +15,7 @@ import {
   isLoginKind,
   isProcessKind,
   isTraceKind,
+  isExpiryKind,
 } from '~/utils/alerts';
 import { isLimitValid, isOptionalNumber } from '~/utils/rule-form';
 import type { RuleFormChange, RuleFormState } from '~/utils/rule-form';
@@ -47,7 +48,7 @@ export function ConditionFields(props: ConditionFieldsProps) {
   }
 
   if (hasThreshold(kind)) {
-    const direction = kind === 'cert_days' ? 'Below' : 'Above';
+    const direction = isExpiryKind(kind) ? 'Below' : 'Above';
     const unit = getUnit(kind);
     const thresholds = (
       <FieldGrid columns={form.isWarningOpen ? 3 : 2}>

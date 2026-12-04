@@ -109,6 +109,7 @@ async fn open_test_state(dir: &Path) -> AppState {
         discord_client_secret: None,
         telegram_bot_token: None,
         allow_private_targets: true,
+        secret_key: None,
     })
     .await
     .unwrap();

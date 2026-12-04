@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DbErr, EntityTrait, QueryFilter,
     QueryOrder, TransactionTrait,
@@ -22,6 +22,16 @@ pub struct UptimeCheckFields {
     pub failure_threshold: i32,
     pub success_threshold: i32,
     pub retry_interval_secs: i32,
+    pub request_body: Option<String>,
+    pub secrets: Option<String>,
+    pub body_excludes: Option<String>,
+    pub json_path: Option<String>,
+    pub json_op: Option<String>,
+    pub json_value: Option<String>,
+    pub dns_record: Option<String>,
+    pub dns_resolver: Option<String>,
+    pub follow_redirects: bool,
+    pub accept_invalid_certs: bool,
 }
 
 impl Database {
@@ -59,6 +69,35 @@ impl Database {
             .await
     }
 
+    pub async fn set_domain_expiry(
+        &self,
+        id: &str,
+        expires_at: Option<DateTime<Utc>>,
+        checked_at: DateTime<Utc>,
+    ) -> Result<(), DbErr> {
+        ActiveModel {
+            id: Set(id.to_string()),
+            domain_expires_at: Set(expires_at),
+            domain_checked_at: Set(Some(checked_at)),
+            ..Default::default()
+        }
+        .update(&self.conn)
+        .await
+        .map(|_| ())
+    }
+
+    pub async fn clear_domain_expiry(&self, id: &UptimeCheckId) -> Result<(), DbErr> {
+        ActiveModel {
+            id: Set(id.to_string()),
+            domain_expires_at: Set(None),
+            domain_checked_at: Set(None),
+            ..Default::default()
+        }
+        .update(&self.conn)
+        .await
+        .map(|_| ())
+    }
+
     pub async fn delete_uptime_check(&self, id: &UptimeCheckId) -> Result<bool, DbErr> {
         let txn = self.conn.begin().await?;
         uptime_outages::Entity::delete_many()
@@ -82,7 +121,7 @@ impl Database {
 fn to_active_model(
     id: String,
     fields: UptimeCheckFields,
-    created_at: sea_orm::ActiveValue<chrono::DateTime<Utc>>,
+    created_at: sea_orm::ActiveValue<DateTime<Utc>>,
 ) -> ActiveModel {
     ActiveModel {
         id: Set(id),
@@ -98,6 +137,18 @@ fn to_active_model(
         failure_threshold: Set(fields.failure_threshold),
         success_threshold: Set(fields.success_threshold),
         retry_interval_secs: Set(fields.retry_interval_secs),
+        request_body: Set(fields.request_body),
+        secrets: Set(fields.secrets),
+        body_excludes: Set(fields.body_excludes),
+        json_path: Set(fields.json_path),
+        json_op: Set(fields.json_op),
+        json_value: Set(fields.json_value),
+        dns_record: Set(fields.dns_record),
+        dns_resolver: Set(fields.dns_resolver),
+        follow_redirects: Set(fields.follow_redirects),
+        accept_invalid_certs: Set(fields.accept_invalid_certs),
+        domain_expires_at: sea_orm::ActiveValue::NotSet,
+        domain_checked_at: sea_orm::ActiveValue::NotSet,
         created_at,
         updated_at: Set(Utc::now()),
     }
