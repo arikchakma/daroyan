@@ -2,17 +2,19 @@ import type { Schemas } from '@daroyan/client';
 
 import { ChartLegend, getNiceMax, MetricChart } from '~/components/servers/metric-chart';
 import { DAY_MS, getAverage } from '~/utils/format';
-import { formatMs, formatUptime } from '~/utils/uptime';
+import { cn } from '~/utils/classname';
+import { formatMs, formatPacketLoss, formatUptime } from '~/utils/uptime';
 
 const BUCKET_MS = 10 * 60 * 1000;
 
 type ResponseChartsProps = {
+  kind: string;
   points: Schemas['UptimePoint'][];
   to: number;
 };
 
 export function ResponseCharts(props: ResponseChartsProps) {
-  const { points, to } = props;
+  const { kind, points, to } = props;
 
   const from = to - DAY_MS;
   const times = points.map((point) => point.at);
@@ -27,11 +29,15 @@ export function ResponseCharts(props: ResponseChartsProps) {
   const dnsAverage = getAverage(points.map((point) => point.dns_ms));
   const tlsAverage = getAverage(points.map((point) => point.tls_ms));
   const handshakeMax = getNiceMax([...dns, ...tls]);
+  const loss = points.map((point) => point.packet_loss ?? 0);
+  const lossAverage = getAverage(points.map((point) => point.packet_loss));
+  const isPing = kind === 'ping';
+  const hasHandshake = kind === 'http' || kind === 'tcp';
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+    <div className={cn('grid grid-cols-1 gap-4', isPing || hasHandshake ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
       <MetricChart
-        title="Response"
+        title={isPing ? 'Round Trip' : 'Response'}
         value={formatMs(average)}
         detail="average"
         series={[{ label: 'Response', values: response }]}
@@ -43,30 +49,48 @@ export function ResponseCharts(props: ResponseChartsProps) {
         maxLabel={formatMs(max)}
         formatValue={formatMs}
       />
-      <MetricChart
-        title="DNS and TLS"
-        value={formatMs(dnsAverage === null && tlsAverage === null ? null : (dnsAverage ?? 0) + (tlsAverage ?? 0))}
-        detail="average"
-        series={[
-          { label: 'DNS', values: dns },
-          { label: 'TLS', values: tls, isSecondary: true },
-        ]}
-        times={times}
-        from={from}
-        to={to}
-        bucketMs={BUCKET_MS}
-        max={handshakeMax}
-        maxLabel={formatMs(handshakeMax)}
-        formatValue={formatMs}
-        legend={
-          <ChartLegend
-            items={[
-              { label: `DNS ${formatMs(dnsAverage)}` },
-              { label: `TLS ${formatMs(tlsAverage)}`, isSecondary: true },
-            ]}
-          />
-        }
-      />
+      {isPing && (
+        <MetricChart
+          title="Packet Loss"
+          value={formatPacketLoss(lossAverage)}
+          detail="average"
+          isValueCritical={(lossAverage ?? 0) > 0}
+          series={[{ label: 'Packet loss', values: loss }]}
+          times={times}
+          from={from}
+          to={to}
+          bucketMs={BUCKET_MS}
+          max={100}
+          maxLabel="100%"
+          formatValue={formatPacketLoss}
+        />
+      )}
+      {hasHandshake && (
+        <MetricChart
+          title="DNS and TLS"
+          value={formatMs(dnsAverage === null && tlsAverage === null ? null : (dnsAverage ?? 0) + (tlsAverage ?? 0))}
+          detail="average"
+          series={[
+            { label: 'DNS', values: dns },
+            { label: 'TLS', values: tls, isSecondary: true },
+          ]}
+          times={times}
+          from={from}
+          to={to}
+          bucketMs={BUCKET_MS}
+          max={handshakeMax}
+          maxLabel={formatMs(handshakeMax)}
+          formatValue={formatMs}
+          legend={
+            <ChartLegend
+              items={[
+                { label: `DNS ${formatMs(dnsAverage)}` },
+                { label: `TLS ${formatMs(tlsAverage)}`, isSecondary: true },
+              ]}
+            />
+          }
+        />
+      )}
       <MetricChart
         title="Availability"
         value={formatUptime(total > 0 ? (total - down) / total : null)}

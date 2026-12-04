@@ -19,6 +19,7 @@ use daroyan_core::db::connect_database;
 use daroyan_core::error::{Error, ErrorName};
 use daroyan_core::limits::{Limits, LogBudgets};
 use daroyan_core::net::allow_private_targets;
+use daroyan_core::secrets::set_secret_key;
 use daroyan_core::servers::hosts::HostCache;
 use daroyan_core::uptime::Uptime;
 use daroyan_migration::duckdb::open_duckdb;
@@ -37,11 +38,18 @@ use crate::routes;
 
 pub async fn open_state(config: Config) -> anyhow::Result<AppState> {
     allow_private_targets(config.allow_private_targets);
+    if let Some(key) = &config.secret_key {
+        set_secret_key(key);
+    }
     if let Some(parent) = config.duckdb_path.parent() {
         fs::create_dir_all(parent)?;
     }
     let database = connect_database(&config).await?;
     Migrator::up(&database.conn, None).await?;
+    let sealed = database.seal_integrations().await?;
+    if sealed > 0 {
+        tracing::info!(count = sealed, "encrypted integration secrets with SECRET_KEY");
+    }
     let analytics = Analytics::try_from(open_duckdb(&config.duckdb_path)?)?;
     analytics.limit_memory(config.duckdb_max_memory_bytes)?;
     let archive = open_archive(&config, &analytics).await?;

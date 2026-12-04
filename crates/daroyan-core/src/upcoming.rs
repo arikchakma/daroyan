@@ -23,6 +23,7 @@ use crate::error::{Error, Result};
 use crate::incidents::{
     AffectedComponent, KIND_MAINTENANCE, RelatedItem, SCHEDULED, read_json,
 };
+use crate::uptime::domain::{check_host, registered_domain};
 
 const DAY_MS: i64 = 86_400_000;
 const WINDOW_MS: i64 = 30 * DAY_MS;
@@ -41,6 +42,7 @@ pub const LATEST_AGENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub enum UpcomingKind {
     DiskFull,
     CertExpiry,
+    DomainExpiry,
     Maintenance,
     AgentOutdated,
 }
@@ -126,6 +128,7 @@ pub async fn list_upcoming(
     let mut items = Vec::new();
     items.extend(list_full_disks(&servers, &growth, now_ms));
     items.extend(list_expiring_certs(&checks, &expiries, now_ms));
+    items.extend(list_expiring_domains(&checks, now_ms));
     items.extend(list_maintenance(&incidents, &pages, now));
 
     let versions: Vec<(&str, String)> = servers
@@ -234,6 +237,39 @@ fn list_expiring_certs(
                     expires_in(remaining)
                 ),
                 detail: format!("Seen by the {} check.", check.name),
+                target_id: Some(check.id.clone()),
+            })
+        })
+        .collect()
+}
+
+fn list_expiring_domains(checks: &[UptimeCheck], now_ms: i64) -> Vec<UpcomingItem> {
+    let mut seen = HashSet::new();
+
+    checks
+        .iter()
+        .filter(|check| !check.paused)
+        .filter_map(|check| {
+            let expires_at = check.domain_expires_at?.timestamp_millis();
+            let remaining = expires_at - now_ms;
+            if remaining <= 0 || remaining > WINDOW_MS {
+                return None;
+            }
+
+            let domain = check_host(check).and_then(|host| registered_domain(&host))?;
+            if !seen.insert(domain.clone()) {
+                return None;
+            }
+
+            Some(UpcomingItem {
+                kind: UpcomingKind::DomainExpiry,
+                at: Some(expires_at),
+                soon: remaining <= CERT_SOON_MS,
+                title: format!("Domain {domain} expires {}", expires_in(remaining)),
+                detail: format!(
+                    "Seen by the {} check. Renew it with your registrar.",
+                    check.name
+                ),
                 target_id: Some(check.id.clone()),
             })
         })

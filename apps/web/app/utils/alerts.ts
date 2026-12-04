@@ -47,6 +47,7 @@ export const METRIC_GROUPS: { label: string; items: { kind: ConditionKind; label
       { kind: 'response_time', label: 'Response time' },
       { kind: 'first_byte', label: 'First byte time' },
       { kind: 'cert_days', label: 'Certificate days left' },
+      { kind: 'domain_days', label: 'Domain days left' },
     ],
   },
   {
@@ -77,7 +78,7 @@ export const METRIC_GROUPS: { label: string; items: { kind: ConditionKind; label
 
 export const CONDITION_OPTIONS = METRIC_GROUPS.flatMap((group) => group.items);
 
-const CHECK_KINDS: ConditionKind[] = ['uptime_down', 'response_time', 'first_byte', 'cert_days'];
+const CHECK_KINDS: ConditionKind[] = ['uptime_down', 'response_time', 'first_byte', 'cert_days', 'domain_days'];
 const CRON_KINDS: ConditionKind[] = ['cron_missed', 'cron_failed'];
 const TRACE_KINDS: ConditionKind[] = ['trace_errors', 'trace_latency'];
 const LOGIN_KINDS: ConditionKind[] = ['login_new_ip', 'login_root', 'login_after_failures'];
@@ -138,6 +139,7 @@ export function getUnit(kind: ConditionKind) {
     case 'trace_latency':
       return 'ms';
     case 'cert_days':
+    case 'domain_days':
     case 'login_new_ip':
       return 'days';
     case 'logs':
@@ -403,7 +405,11 @@ export function isIntegrationKind(value: string): value is IntegrationKind {
 }
 
 export function hasThreshold(kind: ConditionKind) {
-  return hasAggregation(kind) || isServiceKind(kind) || kind === 'cert_days' || kind === 'logs';
+  return hasAggregation(kind) || isServiceKind(kind) || isExpiryKind(kind) || kind === 'logs';
+}
+
+export function isExpiryKind(kind: ConditionKind) {
+  return kind === 'cert_days' || kind === 'domain_days';
 }
 
 export function isProcessKind(kind: ConditionKind) {
@@ -599,6 +605,8 @@ export function getResolveHint(condition?: Schemas['Condition']) {
       return `Ends when ${readSubjectName(condition) ?? 'the port'} opens again`;
     case 'cert_days':
       return 'Ends when the certificate is renewed';
+    case 'domain_days':
+      return 'Ends when the domain is renewed';
     case 'logs':
       return `Ends when there are fewer than ${limit} matching lines`;
     case 'metric':
@@ -649,6 +657,8 @@ export function getValueHint(condition?: Schemas['Condition']) {
       return 'How long the check took to send the first byte when the alert fired.';
     case 'cert_days':
       return 'Days left on the certificate when the alert fired.';
+    case 'domain_days':
+      return 'Days left on the domain registration when the alert fired.';
     case 'logs':
       return `Matching log lines in the ${formatUnit(condition.within_secs / 60, 'minute')} before the alert fired.`;
     case 'login_new_ip':

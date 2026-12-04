@@ -26,7 +26,18 @@ import { alertRuleQueries } from '~/queries/alerts';
 import { deleteUptimeCheckOptions, runUptimeCheckOptions, toCheckInput, updateUptimeCheckOptions, uptimeCheckQueries } from '~/queries/uptime';
 import { cn } from '~/utils/classname';
 import { DAY_MS, formatDate, formatLasted, pluralize } from '~/utils/format';
-import { formatInterval, formatMs, formatStreak, formatUptime, getCheckTarget, getExpectedResult, getUptime } from '~/utils/uptime';
+import {
+  formatDaysLeft,
+  formatInterval,
+  formatMs,
+  formatPacketLoss,
+  formatStreak,
+  formatUptime,
+  getCheckTarget,
+  getDaysLeft,
+  getExpectedResult,
+  getUptime,
+} from '~/utils/uptime';
 
 type CheckBodyProps = {
   check: Schemas['UptimeCheck'];
@@ -74,7 +85,10 @@ export function CheckBody(props: CheckBodyProps) {
   const outages = details?.outages ?? [];
   const lastOutage = outages[0];
   const recentOutages = outages.filter((outage) => Date.parse(outage.started_at) > Date.now() - 90 * DAY_MS);
-  const certDays = stats?.cert_expires_at ? Math.floor((stats.cert_expires_at - Date.now()) / DAY_MS) : undefined;
+  const certDays = getDaysLeft(stats?.cert_expires_at);
+  const domainDays = getDaysLeft(check.domain_expires_at);
+  const isHttp = check.kind === 'http';
+  const isPing = check.kind === 'ping';
   const rules = getCheckRules(alertRules ?? [], check.id);
   const togglePause = () =>
     update.mutate({ checkId: check.id, body: { ...toCheckInput(check), paused: !check.paused } });
@@ -142,9 +156,9 @@ export function CheckBody(props: CheckBodyProps) {
             </p>
           </div>
 
-          <StatStrip columns={6}>
+          <StatStrip columns={isHttp || isPing ? 7 : 6}>
             <Stat label="Uptime" value={formatUptime(stats?.uptime)} detail="30 days" />
-            <Stat label="Response" value={formatMs(stats?.average_ms)} detail="average" />
+            <Stat label={isPing ? 'Round Trip' : 'Response'} value={formatMs(stats?.average_ms)} detail="average" />
             <Stat label="p95" value={formatMs(stats?.p95_ms)} detail="30 days" />
             <Stat label="Checks" value={(stats?.checks_today ?? 0).toLocaleString('en-US')} detail="24 hours" />
             <Stat
@@ -152,10 +166,18 @@ export function CheckBody(props: CheckBodyProps) {
               value={lastOutage ? formatDate(lastOutage.started_at) : 'None'}
               detail={lastOutage ? getOutageLength(lastOutage) : undefined}
             />
+            {isHttp && (
+              <Stat
+                label="Certificate"
+                value={formatDaysLeft(certDays)}
+                detail={stats?.cert_expires_at ? formatDate(stats.cert_expires_at) : undefined}
+              />
+            )}
+            {isPing && <Stat label="Packet Loss" value={formatPacketLoss(stats?.packet_loss)} detail="24 hours" />}
             <Stat
-              label="Certificate"
-              value={certDays === undefined ? '—' : certDays < 0 ? 'Expired' : `${certDays} days`}
-              detail={stats?.cert_expires_at ? formatDate(stats.cert_expires_at) : undefined}
+              label="Domain"
+              value={formatDaysLeft(domainDays)}
+              detail={check.domain_expires_at ? formatDate(check.domain_expires_at) : undefined}
             />
           </StatStrip>
 
@@ -175,14 +197,14 @@ export function CheckBody(props: CheckBodyProps) {
             </div>
           </DetailSection>
 
-          <DetailSection title="Response Time" summary="last 24 hours">
-            <ResponseCharts points={details?.points ?? []} to={dataUpdatedAt || Date.now()} />
+          <DetailSection title={isPing ? 'Round Trip Time' : 'Response Time'} summary="last 24 hours">
+            <ResponseCharts kind={check.kind} points={details?.points ?? []} to={dataUpdatedAt || Date.now()} />
           </DetailSection>
 
           <DetailSection title="Recent Checks" summary={`every ${formatInterval(check.interval_secs)}`}>
             <DetailCard>
               {details && details.recent.length > 0 ? (
-                <RecentChecksTable results={details.recent} />
+                <RecentChecksTable kind={check.kind} results={details.recent} />
               ) : (
                 <DetailEmpty>{check.paused ? 'This check is paused.' : 'The first check runs within a few seconds.'}</DetailEmpty>
               )}
@@ -204,9 +226,17 @@ export function CheckBody(props: CheckBodyProps) {
 
         <aside aria-label="Check" className="flex w-65 shrink-0 flex-col gap-4 pt-2 max-lg:hidden">
           <RailSection title="Check">
-            {check.kind === 'http' && <RailRow label="Method">{check.method}</RailRow>}
-            <RailRow label="Expect">{getExpectedResult(check)}</RailRow>
-            {check.body_contains && <RailRow label="Body">contains "{check.body_contains}"</RailRow>}
+            {isHttp && <RailRow label="Method">{check.method}</RailRow>}
+            {!isHttp && <RailRow label="Host">{check.target}</RailRow>}
+            {check.kind === 'dns' && <RailRow label="Resolver">{check.dns_resolver ?? 'System'}</RailRow>}
+            {!isPing && <RailRow label="Expect">{getExpectedResult(check)}</RailRow>}
+            {isHttp && check.body_contains && <RailRow label="Body">contains "{check.body_contains}"</RailRow>}
+            {check.body_excludes && <RailRow label="Body Excludes">"{check.body_excludes}"</RailRow>}
+            {check.json_path && (
+              <RailRow label="JSON">
+                {check.json_path} {check.json_op} {check.json_value}
+              </RailRow>
+            )}
             <RailRow label="Timeout">{check.timeout_secs} s</RailRow>
             <RailRow label="Interval">{formatInterval(check.interval_secs)}</RailRow>
             <RailRow label="Down After">{formatStreak(check.failure_threshold, 'failure', 'failures')}</RailRow>

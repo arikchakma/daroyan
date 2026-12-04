@@ -1419,6 +1419,16 @@ export interface components {
             series: number;
             value: string;
         };
+        AuthInput: {
+            /** @enum {string} */
+            kind: "basic";
+            password?: string | null;
+            username: string;
+        } | {
+            /** @enum {string} */
+            kind: "bearer";
+            token?: string | null;
+        };
         BacktestAlertRuleBody: {
             condition: components["schemas"]["Condition"];
             /** Format: int32 */
@@ -1519,6 +1529,11 @@ export interface components {
             below: number;
             /** @enum {string} */
             kind: "cert_days";
+        } | {
+            /** Format: double */
+            below: number;
+            /** @enum {string} */
+            kind: "domain_days";
         } | {
             /** @enum {string} */
             kind: "cron_missed";
@@ -1870,6 +1885,10 @@ export interface components {
             id?: string | null;
             is_done?: boolean;
             owner_id?: string | null;
+        };
+        HeaderInput: {
+            name: string;
+            value?: string | null;
         };
         Health: {
             ok: boolean;
@@ -2776,7 +2795,7 @@ export interface components {
             title: string;
         };
         /** @enum {string} */
-        UpcomingKind: "disk_full" | "cert_expiry" | "maintenance" | "agent_outdated";
+        UpcomingKind: "disk_full" | "cert_expiry" | "domain_expiry" | "maintenance" | "agent_outdated";
         UpdateAlertRuleBody: {
             condition?: components["schemas"]["Condition"] | null;
             declare_hidden_page_ids?: string[] | null;
@@ -2799,17 +2818,31 @@ export interface components {
             role: string;
         };
         UptimeCheck: {
+            accept_invalid_certs: boolean;
+            auth?: components["schemas"]["UptimeCheckAuth"] | null;
             body_contains?: string | null;
+            body_excludes?: string | null;
             /** Format: date-time */
             created_at: string;
             days: components["schemas"]["UptimeDay"][];
+            /** @example A */
+            dns_record?: string | null;
+            dns_resolver?: string | null;
+            /** Format: int64 */
+            domain_expires_at?: number | null;
             /** Format: int32 */
             expected_status?: number | null;
             /** Format: int32 */
             failure_threshold: number;
+            follow_redirects: boolean;
+            headers: components["schemas"]["UptimeCheckHeader"][];
             id: string;
             /** Format: int32 */
             interval_secs: number;
+            /** @example equals */
+            json_op?: string | null;
+            json_path?: string | null;
+            json_value?: string | null;
             /** @example http */
             kind: string;
             /** Format: int64 */
@@ -2819,6 +2852,7 @@ export interface components {
             method: string;
             name: string;
             paused: boolean;
+            request_body?: string | null;
             /** Format: int32 */
             retry_interval_secs: number;
             /** @example up */
@@ -2831,19 +2865,40 @@ export interface components {
             /** Format: double */
             uptime?: number | null;
         };
+        UptimeCheckAuth: {
+            /** @enum {string} */
+            kind: "basic";
+            username: string;
+        } | {
+            /** @enum {string} */
+            kind: "bearer";
+        };
         UptimeCheckBody: {
+            accept_invalid_certs?: boolean;
+            auth?: components["schemas"]["AuthInput"] | null;
             body_contains?: string | null;
+            body_excludes?: string | null;
+            /** @example A */
+            dns_record?: string | null;
+            dns_resolver?: string | null;
             /** Format: int32 */
             expected_status?: number | null;
             /** Format: int32 */
             failure_threshold?: number;
+            follow_redirects?: boolean;
+            headers?: components["schemas"]["HeaderInput"][];
             /** Format: int32 */
             interval_secs?: number;
+            /** @example equals */
+            json_op?: string | null;
+            json_path?: string | null;
+            json_value?: string | null;
             /** @example http */
             kind: string;
             method?: string;
             name: string;
             paused?: boolean;
+            request_body?: string | null;
             /** Format: int32 */
             retry_interval_secs?: number;
             /** Format: int32 */
@@ -2851,6 +2906,9 @@ export interface components {
             target: string;
             /** Format: int32 */
             timeout_secs?: number;
+        };
+        UptimeCheckHeader: {
+            name: string;
         };
         UptimeCheckStats: {
             outages: components["schemas"]["UptimeOutage"][];
@@ -2886,6 +2944,8 @@ export interface components {
             /** Format: int32 */
             down: number;
             /** Format: double */
+            packet_loss?: number | null;
+            /** Format: double */
             response_ms?: number | null;
             /** Format: double */
             tls_ms?: number | null;
@@ -2902,6 +2962,8 @@ export interface components {
             /** Format: int32 */
             dns_ms?: number | null;
             error?: string | null;
+            /** Format: double */
+            packet_loss?: number | null;
             /** Format: int32 */
             response_ms?: number | null;
             status: string;
@@ -2919,6 +2981,8 @@ export interface components {
             checks_today: number;
             /** Format: double */
             p95_ms?: number | null;
+            /** Format: double */
+            packet_loss?: number | null;
             /** Format: double */
             uptime?: number | null;
         };

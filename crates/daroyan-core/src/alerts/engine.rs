@@ -513,6 +513,17 @@ impl AlertEngine {
                                 format!("{days:.0} days left"),
                             )]
                         }),
+                        Condition::DomainDays { .. } => {
+                            check.domain_expires_at.map(|at| {
+                                let days =
+                                    ((at - now).num_seconds() as f64 / 86_400.0).floor();
+                                vec![make_reading(
+                                    "Domain",
+                                    days,
+                                    format!("{days:.0} days left"),
+                                )]
+                            })
+                        }
                         Condition::FirstByte { .. } => values.get(&check.id).map(|ms| {
                             vec![make_reading("First byte", *ms, format_ms(*ms))]
                         }),

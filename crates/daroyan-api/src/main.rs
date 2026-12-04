@@ -8,6 +8,7 @@ use daroyan_core::archive::spawn_archive_task;
 use daroyan_core::config::Config;
 use daroyan_core::crons::spawn_cron_runner;
 use daroyan_core::incidents::spawn_incident_scheduler;
+use daroyan_core::uptime::domain::spawn_domain_runner;
 use daroyan_core::uptime::spawn_uptime_runner;
 use nix::sys::stat::{Mode, umask};
 use tokio::net::TcpListener;
@@ -42,6 +43,7 @@ async fn main() -> anyhow::Result<()> {
         state.config.app_url.clone(),
     );
     let uptime_runner = spawn_uptime_runner(state.uptime.clone());
+    let domain_runner = spawn_domain_runner(state.uptime.clone());
     let cron_runner = spawn_cron_runner(state.crons.clone());
     let incident_scheduler =
         spawn_incident_scheduler(state.database.clone(), state.config.app_url.clone());
@@ -73,6 +75,7 @@ async fn main() -> anyhow::Result<()> {
     }
     alert_engine.abort();
     uptime_runner.abort();
+    domain_runner.abort();
     cron_runner.abort();
     incident_scheduler.abort();
     if let Err(error) = analytics.flush().await {

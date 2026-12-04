@@ -1,10 +1,40 @@
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, DbErr, EntityTrait, QueryOrder};
-use serde_json::Value;
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, DbErr, EntityTrait, QueryOrder, TransactionTrait,
+};
+use serde_json::{Value, json};
 
 use crate::db::Database;
 use crate::db::entities::integrations::{ActiveModel, Column, Entity, Model};
 use crate::db::ids::IntegrationId;
+use crate::secrets::{has_secret_key, open, seal};
+
+const SEALED: &str = "sealed";
+
+fn seal_config(config: Value) -> Value {
+    if !has_secret_key() {
+        return config;
+    }
+    match seal(&config.to_string()) {
+        Ok(sealed) => json!({ SEALED: sealed }),
+        Err(_) => config,
+    }
+}
+
+fn open_config(mut integration: Model) -> Model {
+    let Some(sealed) = integration.config.get(SEALED).and_then(Value::as_str) else {
+        return integration;
+    };
+    match open(sealed) {
+        Ok(text) => {
+            integration.config = serde_json::from_str(&text).unwrap_or(Value::Null);
+        }
+        Err(error) => {
+            tracing::warn!(integration_id = %integration.id, error = %error, "open an integration config");
+        }
+    }
+    integration
+}
 
 pub struct NewIntegration {
     pub id: String,
@@ -28,7 +58,7 @@ impl Database {
             id: Set(integration.id),
             name: Set(integration.name),
             kind: Set(integration.kind),
-            config: Set(integration.config),
+            config: Set(seal_config(integration.config)),
             last_status: Set(None),
             last_error: Set(None),
             last_sent_at: Set(None),
@@ -37,21 +67,50 @@ impl Database {
         }
         .insert(&self.conn)
         .await
+        .map(open_config)
     }
 
     pub async fn list_integrations(&self) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
+        let integrations = Entity::find()
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .all(&self.conn)
-            .await
+            .await?;
+        Ok(integrations.into_iter().map(open_config).collect())
+    }
+
+    pub async fn seal_integrations(&self) -> Result<usize, DbErr> {
+        if !has_secret_key() {
+            return Ok(0);
+        }
+        let plain: Vec<Model> = Entity::find()
+            .all(&self.conn)
+            .await?
+            .into_iter()
+            .filter(|integration| integration.config.get(SEALED).is_none())
+            .collect();
+        let txn = self.conn.begin().await?;
+        for integration in &plain {
+            ActiveModel {
+                id: Set(integration.id.clone()),
+                config: Set(seal_config(integration.config.clone())),
+                ..Default::default()
+            }
+            .update(&txn)
+            .await?;
+        }
+        txn.commit().await?;
+        Ok(plain.len())
     }
 
     pub async fn find_integration(
         &self,
         id: &IntegrationId,
     ) -> Result<Option<Model>, DbErr> {
-        Entity::find_by_id(id.as_str()).one(&self.conn).await
+        Ok(Entity::find_by_id(id.as_str())
+            .one(&self.conn)
+            .await?
+            .map(open_config))
     }
 
     pub async fn update_integration(
@@ -69,9 +128,9 @@ impl Database {
         }
         if let Some((kind, config)) = changes.kind_and_config {
             integration.kind = Set(kind);
-            integration.config = Set(config);
+            integration.config = Set(seal_config(config));
         }
-        integration.update(&self.conn).await
+        integration.update(&self.conn).await.map(open_config)
     }
 
     pub async fn record_integration_delivery(

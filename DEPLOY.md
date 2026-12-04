@@ -57,6 +57,7 @@ start. Put TLS in front of it with a reverse proxy.
 | `TRUSTED_PROXIES` | No | `127.0.0.1,::1` | CIDRs allowed to set the real-client-IP header. See the warning below. |
 | `CLIENT_IP_HEADER` | No | `cf-connecting-ip` | Header your proxy sets with the real client IP. Use `x-forwarded-for` for most proxies. |
 | `ALLOW_PRIVATE_TARGETS` | No | `false` | Allow uptime checks against private/localhost addresses. **Keep `false` in production** (it is the SSRF guard). Only enable if you monitor LAN hosts. |
+| `SECRET_KEY` | No | – | A random string of at least 32 characters, like the output of `openssl rand -base64 32`. The API uses it to encrypt the headers and auth of uptime checks, and the tokens and webhook URLs of integrations. Without it, you can not add headers or auth to a check. The install script makes one for you. Keep a copy: if you lose or change it, the API can not read the saved secrets, and you must enter them again. |
 | `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` | No | – | Slack integration. |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | No | – | Discord integration. |
 | `TELEGRAM_BOT_TOKEN` | No | – | Telegram integration. |
@@ -90,6 +91,7 @@ services:
       DUCKDB_PATH: /app/data/daroyan.duckdb
       CLIENT_IP_HEADER: x-forwarded-for
       TRUSTED_PROXIES: 127.0.0.1,::1
+      SECRET_KEY: output-of-openssl-rand-base64-32
     volumes:
       - ./data:/app/data
     ports:
@@ -103,6 +105,10 @@ docker compose logs -f daroyan   # confirm "listening on ..."
 
 `install.sh` served from your domain downloads the agent from the GitHub
 release matching your server version.
+
+Ping checks need an ICMP socket. Docker allows it for every user by default. If
+a ping check says it can not open an ICMP socket, add `cap_add: [NET_RAW]` to
+the service.
 
 ---
 

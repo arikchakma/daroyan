@@ -66,6 +66,9 @@ pub enum Condition {
     CertDays {
         below: f64,
     },
+    DomainDays {
+        below: f64,
+    },
     CronMissed,
     CronFailed,
     TraceErrors {
@@ -322,7 +325,8 @@ impl Condition {
             Self::UptimeDown
             | Self::ResponseTime { .. }
             | Self::FirstByte { .. }
-            | Self::CertDays { .. } => Target::Check,
+            | Self::CertDays { .. }
+            | Self::DomainDays { .. } => Target::Check,
             Self::CronMissed | Self::CronFailed => Target::Cron,
             Self::TraceErrors { .. } | Self::TraceLatency { .. } => Target::Traces,
             Self::Metric { .. } => Target::Metrics,
@@ -342,7 +346,7 @@ impl Condition {
             | Self::FirstByte { above }
             | Self::TraceErrors { above, .. }
             | Self::TraceLatency { above, .. } => Some(*above),
-            Self::CertDays { below } => Some(*below),
+            Self::CertDays { below } | Self::DomainDays { below } => Some(*below),
             Self::Metric { threshold, .. } => Some(*threshold),
             Self::Logs { count, .. } => Some(f64::from(*count)),
             _ => None,
@@ -413,7 +417,12 @@ impl Condition {
     }
 
     pub fn is_below(&self) -> bool {
-        matches!(self, Self::CertDays { .. } | Self::Metric { below: true, .. })
+        matches!(
+            self,
+            Self::CertDays { .. }
+                | Self::DomainDays { .. }
+                | Self::Metric { below: true, .. }
+        )
     }
 
     pub fn metric_query(&self, now_ms: i64) -> Option<MetricQuery> {
@@ -723,7 +732,9 @@ pub fn validate_options(
         {
             return invalid("The time must be between 1 ms and 60 seconds");
         }
-        Condition::CertDays { below } if !(1.0..=365.0).contains(below) => {
+        Condition::CertDays { below } | Condition::DomainDays { below }
+            if !(1.0..=365.0).contains(below) =>
+        {
             return invalid("The days must be between 1 and 365");
         }
         Condition::ProcessStopped { name: Some(name) }
@@ -981,6 +992,9 @@ pub fn describe_condition(condition: &Condition, for_secs: u32) -> String {
         }
         Condition::CertDays { below } => {
             format!("Certificate expires in under {below} days")
+        }
+        Condition::DomainDays { below } => {
+            format!("Domain expires in under {below} days")
         }
         Condition::CronMissed => "Cron missed a run".to_string(),
         Condition::CronFailed => "Cron failed".to_string(),

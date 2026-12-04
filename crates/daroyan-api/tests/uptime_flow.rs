@@ -64,6 +64,7 @@ async fn opens_and_resolves_outages_as_a_site_goes_down_and_up() {
         discord_client_secret: None,
         telegram_bot_token: None,
         allow_private_targets: true,
+        secret_key: None,
     })
     .await
     .unwrap();

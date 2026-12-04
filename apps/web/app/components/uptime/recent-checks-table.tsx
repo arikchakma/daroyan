@@ -7,7 +7,7 @@ import { UptimeStatusBadge } from '~/components/uptime/uptime-status-badge';
 import { useDataTable } from '~/hooks/use-data-table';
 import type { DataTableFeatures } from '~/lib/table';
 import { formatEventTime } from '~/utils/format';
-import { formatMs } from '~/utils/uptime';
+import { formatMs, formatPacketLoss, getPingReplies } from '~/utils/uptime';
 
 function getTimings(result: Schemas['UptimeResult']) {
   return [
@@ -25,11 +25,14 @@ type ResultRow = Schemas['UptimeResult'] & { id: string };
 const resultHelper = createColumnHelper<DataTableFeatures, ResultRow>();
 
 type RecentChecksTableProps = {
+  kind: string;
   results: Schemas['UptimeResult'][];
 };
 
 export function RecentChecksTable(props: RecentChecksTableProps) {
-  const { results } = props;
+  const { kind, results } = props;
+
+  const isPing = kind === 'ping';
 
   const columns = useMemo(
     () =>
@@ -53,23 +56,32 @@ export function RecentChecksTable(props: RecentChecksTableProps) {
             row.original.error ? (
               <span className="block truncate text-text-secondary">{row.original.error}</span>
             ) : (
-              <span className="block truncate text-text-tertiary">{getTimings(row.original)}</span>
+              <span className="block truncate text-text-tertiary">
+                {isPing ? getPingReplies(row.original.packet_loss) : getTimings(row.original)}
+              </span>
             ),
         }),
-        resultHelper.accessor('code', {
-          header: 'Code',
-          enableSorting: false,
-          meta: { width: 80 },
-          cell: ({ getValue }) => <span className="font-mono text-code-small">{getValue() ?? '—'}</span>,
-        }),
+        isPing
+          ? resultHelper.accessor('packet_loss', {
+              header: 'Loss',
+              enableSorting: false,
+              meta: { width: 80 },
+              cell: ({ getValue }) => formatPacketLoss(getValue()),
+            })
+          : resultHelper.accessor('code', {
+              header: 'Code',
+              enableSorting: false,
+              meta: { width: 80 },
+              cell: ({ getValue }) => <span className="font-mono text-code-small">{getValue() ?? '—'}</span>,
+            }),
         resultHelper.accessor('response_ms', {
-          header: 'Response',
+          header: isPing ? 'Round Trip' : 'Response',
           enableSorting: false,
           meta: { width: 100, align: 'right' },
           cell: ({ getValue }) => formatMs(getValue()),
         }),
       ]),
-    []
+    [isPing]
   );
   const rows = useMemo(() => results.map((result, index) => ({ ...result, id: `${result.at}-${index}` })), [results]);
   const table = useDataTable({ columns, data: rows });

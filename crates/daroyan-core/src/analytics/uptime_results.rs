@@ -43,6 +43,7 @@ pub struct ResultItem {
     pub connect_ms: Option<u32>,
     pub tls_ms: Option<u32>,
     pub ttfb_ms: Option<u32>,
+    pub packet_loss: Option<f64>,
 }
 
 impl From<Probe> for ResultItem {
@@ -57,6 +58,7 @@ impl From<Probe> for ResultItem {
             connect_ms: probe.timings.connect_ms,
             tls_ms: probe.timings.tls_ms,
             ttfb_ms: probe.timings.ttfb_ms,
+            packet_loss: probe.packet_loss,
         }
     }
 }
@@ -68,6 +70,7 @@ pub struct ResponsePoint {
     pub response_ms: Option<f64>,
     pub dns_ms: Option<f64>,
     pub tls_ms: Option<f64>,
+    pub packet_loss: Option<f64>,
     pub total: u32,
     pub down: u32,
 }
@@ -80,6 +83,7 @@ pub struct CheckStats {
     pub p95_ms: Option<f64>,
     pub checks_today: u32,
     pub cert_expires_at: Option<i64>,
+    pub packet_loss: Option<f64>,
 }
 
 pub async fn append_result(
@@ -91,8 +95,8 @@ pub async fn append_result(
         .write(move |conn| {
             conn.execute(
                 "INSERT INTO uptime_results (check_id, checked_at, status, code, response_ms, error, \
-                 cert_expires_at, dns_ms, connect_ms, tls_ms, ttfb_ms, ingested_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 cert_expires_at, dns_ms, connect_ms, tls_ms, ttfb_ms, packet_loss, ingested_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
                     check_id,
                     probe.at.timestamp_millis(),
@@ -105,6 +109,7 @@ pub async fn append_result(
                     probe.timings.connect_ms,
                     probe.timings.tls_ms,
                     probe.timings.ttfb_ms,
+                    probe.packet_loss,
                     Utc::now().timestamp_millis(),
                 ],
             )
@@ -260,9 +265,10 @@ pub async fn read_check_stats(
         .read(move |conn| {
             let mut stats = conn.query_row(
                 "SELECT count(*), count(*) FILTER (WHERE status <> 'down'), avg(response_ms), \
-                 quantile_cont(response_ms, 0.95), count(*) FILTER (WHERE checked_at >= ?) \
+                 quantile_cont(response_ms, 0.95), count(*) FILTER (WHERE checked_at >= ?), \
+                 avg(packet_loss) FILTER (WHERE checked_at >= ?) \
                  FROM uptime_results WHERE check_id = ? AND checked_at >= ?",
-                params![now_ms - DAY_MS, check_id, month],
+                params![now_ms - DAY_MS, now_ms - DAY_MS, check_id, month],
                 |row| {
                     let total: u32 = row.get(0)?;
                     let up: u32 = row.get(1)?;
@@ -272,6 +278,7 @@ pub async fn read_check_stats(
                         p95_ms: row.get(3)?,
                         checks_today: row.get(4)?,
                         cert_expires_at: None,
+                        packet_loss: row.get(5)?,
                     })
                 },
             )?;
@@ -308,7 +315,7 @@ pub async fn list_response_points(
         .read(move |conn| {
             let mut statement = conn.prepare(
                 "SELECT checked_at // ? * ? AS bucket, avg(response_ms), avg(dns_ms), avg(tls_ms), count(*), \
-                 count(*) FILTER (WHERE status = 'down') \
+                 count(*) FILTER (WHERE status = 'down'), avg(packet_loss) \
                  FROM uptime_results WHERE check_id = ? AND checked_at >= ? GROUP BY ALL ORDER BY bucket",
             )?;
             statement
@@ -320,6 +327,7 @@ pub async fn list_response_points(
                         tls_ms: row.get(3)?,
                         total: row.get(4)?,
                         down: row.get(5)?,
+                        packet_loss: row.get(6)?,
                     })
                 })?
                 .collect()
@@ -336,7 +344,7 @@ pub async fn list_recent_results(
     analytics
         .read(move |conn| {
             let mut statement = conn.prepare(
-                "SELECT checked_at, status, code, response_ms, error, dns_ms, connect_ms, tls_ms, ttfb_ms \
+                "SELECT checked_at, status, code, response_ms, error, dns_ms, connect_ms, tls_ms, ttfb_ms, packet_loss \
                  FROM uptime_results \
                  WHERE check_id = ? AND checked_at >= ? ORDER BY checked_at DESC LIMIT ?",
             )?;
@@ -352,6 +360,7 @@ pub async fn list_recent_results(
                         connect_ms: row.get(6)?,
                         tls_ms: row.get(7)?,
                         ttfb_ms: row.get(8)?,
+                        packet_loss: row.get(9)?,
                     })
                 })?
                 .collect()
@@ -366,7 +375,7 @@ pub async fn find_last_up(
     analytics
         .read(move |conn| {
             let mut statement = conn.prepare(
-                "SELECT checked_at, status, code, response_ms, error, dns_ms, connect_ms, tls_ms, ttfb_ms \
+                "SELECT checked_at, status, code, response_ms, error, dns_ms, connect_ms, tls_ms, ttfb_ms, packet_loss \
                  FROM uptime_results \
                  WHERE check_id = ? AND status = 'up' ORDER BY checked_at DESC LIMIT 1",
             )?;
@@ -383,6 +392,7 @@ pub async fn find_last_up(
                         connect_ms: row.get(6)?,
                         tls_ms: row.get(7)?,
                         ttfb_ms: row.get(8)?,
+                        packet_loss: row.get(9)?,
                     })
                 })
                 .optional()

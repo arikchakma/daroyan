@@ -82,5 +82,26 @@ export function toCheckInput(check: Schemas['UptimeCheck']): UptimeCheckInput {
     failure_threshold: check.failure_threshold,
     success_threshold: check.success_threshold,
     retry_interval_secs: check.retry_interval_secs,
+    request_body: check.request_body,
+    headers: check.headers.map((header) => ({ name: header.name, value: null })),
+    auth: getAuthInput(check.auth),
+    body_excludes: check.body_excludes,
+    json_path: check.json_path,
+    json_op: check.json_op,
+    json_value: check.json_value,
+    dns_record: check.dns_record,
+    dns_resolver: check.dns_resolver,
+    follow_redirects: check.follow_redirects,
+    accept_invalid_certs: check.accept_invalid_certs,
   };
+}
+
+function getAuthInput(auth: Schemas['UptimeCheck']['auth']): UptimeCheckInput['auth'] {
+  if (!auth) {
+    return null;
+  }
+  if (auth.kind === 'basic') {
+    return { kind: 'basic', username: auth.username, password: null };
+  }
+  return { kind: 'bearer', token: null };
 }

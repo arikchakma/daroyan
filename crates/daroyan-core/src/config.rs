@@ -31,6 +31,7 @@ pub struct Config {
     pub discord_client_secret: Option<String>,
     pub telegram_bot_token: Option<String>,
     pub allow_private_targets: bool,
+    pub secret_key: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -133,6 +134,7 @@ impl Config {
             telegram_bot_token: read_optional("TELEGRAM_BOT_TOKEN"),
             allow_private_targets: read_optional("ALLOW_PRIVATE_TARGETS")
                 .is_some_and(|value| value == "true"),
+            secret_key: read_secret_key()?,
         })
     }
 }
@@ -192,6 +194,16 @@ impl MetricSettings {
 
         Ok(self)
     }
+}
+
+fn read_secret_key() -> Result<Option<String>> {
+    let key = read_optional("SECRET_KEY");
+    if key.as_ref().is_some_and(|key| key.len() < 32) {
+        anyhow::bail!(
+            "SECRET_KEY must be at least 32 characters, like the output of openssl rand -base64 32"
+        );
+    }
+    Ok(key)
 }
 
 fn read_optional(name: &str) -> Option<String> {

@@ -28,11 +28,14 @@ hyper = { version = "1.8", features = ["client", "http1"] }
 hyper-util = { version = "0.1.20", features = ["tokio"] }
 governor = { version = "0.10.4", default-features = false, features = ["std", "dashmap", "quanta"] }
 hex = "0.4.3"
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["system-config", "tokio"] }
 ipnet = "2.12.2"
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "logs", "metrics", "trace", "with-serde"] }
 prost = "0.14.4"
+psl = "2.1.271"
 rand = "0.9"
 regex = "1.13.1"
+ring = "0.17.14"
 sea-orm = { version = "2.0.4", default-features = false, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite", "with-chrono", "with-json"] }
 sea-orm-migration = { version = "2.0.4", default-features = false, features = ["runtime-tokio-rustls", "sqlx-sqlite", "with-chrono", "with-json"] }
 sha2 = "0.10.9"
@@ -59,6 +62,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 reqwest-object-store = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
+serde_json_path = "0.7.2"
+surge-ping = "0.9.1"
 sysinfo = "0.36.1"
 serde_norway = "0.9.42"
 tokio = { version = "1.53.2", features = ["macros", "net", "rt", "signal", "sync", "time"] }

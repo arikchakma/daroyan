@@ -3607,6 +3607,54 @@
           }
         }
       },
+      "AuthInput": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "username",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "basic"
+                ]
+              },
+              "password": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "username": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "bearer"
+                ]
+              },
+              "token": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        ]
+      },
       "BacktestAlertRuleBody": {
         "type": "object",
         "required": [
@@ -4001,6 +4049,25 @@
                 "type": "string",
                 "enum": [
                   "cert_days"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "below",
+              "kind"
+            ],
+            "properties": {
+              "below": {
+                "type": "number",
+                "format": "double"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "domain_days"
                 ]
               }
             }
@@ -5352,6 +5419,23 @@
             "type": "boolean"
           },
           "owner_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "HeaderInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
             "type": [
               "string",
               "null"
@@ -8744,6 +8828,7 @@
         "enum": [
           "disk_full",
           "cert_expiry",
+          "domain_expiry",
           "maintenance",
           "agent_outdated"
         ]
@@ -8880,12 +8965,34 @@
           "failure_threshold",
           "success_threshold",
           "retry_interval_secs",
+          "headers",
+          "follow_redirects",
+          "accept_invalid_certs",
           "status",
           "days",
           "created_at"
         ],
         "properties": {
+          "accept_invalid_certs": {
+            "type": "boolean"
+          },
+          "auth": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UptimeCheckAuth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "body_contains": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body_excludes": {
             "type": [
               "string",
               "null"
@@ -8901,6 +9008,26 @@
               "$ref": "#/components/schemas/UptimeDay"
             }
           },
+          "dns_record": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "A"
+          },
+          "dns_resolver": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domain_expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "expected_status": {
             "type": [
               "integer",
@@ -8912,12 +9039,40 @@
             "type": "integer",
             "format": "int32"
           },
+          "follow_redirects": {
+            "type": "boolean"
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UptimeCheckHeader"
+            }
+          },
           "id": {
             "type": "string"
           },
           "interval_secs": {
             "type": "integer",
             "format": "int32"
+          },
+          "json_op": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "equals"
+          },
+          "json_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "json_value": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kind": {
             "type": "string",
@@ -8947,6 +9102,12 @@
           "paused": {
             "type": "boolean"
           },
+          "request_body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "retry_interval_secs": {
             "type": "integer",
             "format": "int32"
@@ -8975,6 +9136,42 @@
           }
         }
       },
+      "UptimeCheckAuth": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "username",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "basic"
+                ]
+              },
+              "username": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "bearer"
+                ]
+              }
+            }
+          }
+        ]
+      },
       "UptimeCheckBody": {
         "type": "object",
         "required": [
@@ -8983,7 +9180,39 @@
           "target"
         ],
         "properties": {
+          "accept_invalid_certs": {
+            "type": "boolean"
+          },
+          "auth": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "body_contains": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body_excludes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dns_record": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "A"
+          },
+          "dns_resolver": {
             "type": [
               "string",
               "null"
@@ -9000,9 +9229,37 @@
             "type": "integer",
             "format": "int32"
           },
+          "follow_redirects": {
+            "type": "boolean"
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeaderInput"
+            }
+          },
           "interval_secs": {
             "type": "integer",
             "format": "int32"
+          },
+          "json_op": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "equals"
+          },
+          "json_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "json_value": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kind": {
             "type": "string",
@@ -9016,6 +9273,12 @@
           },
           "paused": {
             "type": "boolean"
+          },
+          "request_body": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "retry_interval_secs": {
             "type": "integer",
@@ -9031,6 +9294,17 @@
           "timeout_secs": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "UptimeCheckHeader": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -9152,6 +9426,13 @@
             "format": "int32",
             "minimum": 0
           },
+          "packet_loss": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
           "response_ms": {
             "type": [
               "number",
@@ -9214,6 +9495,13 @@
               "null"
             ]
           },
+          "packet_loss": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
           "response_ms": {
             "type": [
               "integer",
@@ -9269,6 +9557,13 @@
             "minimum": 0
           },
           "p95_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "packet_loss": {
             "type": [
               "number",
               "null"

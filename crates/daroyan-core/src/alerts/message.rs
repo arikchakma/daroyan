@@ -6,8 +6,8 @@ use reqwest::Url;
 
 use crate::alerts::evaluate::{Level, NO_DATA, format_rate};
 use crate::alerts::facts::{
-    AlertFacts, CertFacts, CheckFacts, DiskFacts, LogFacts, OfflineFacts, ProcessFacts,
-    TraceFacts, UsageFacts,
+    AlertFacts, CertFacts, CheckFacts, DiskFacts, Expiry, LogFacts, OfflineFacts,
+    ProcessFacts, TraceFacts, UsageFacts,
 };
 use crate::alerts::logins::LOGIN_WINDOW_MS;
 use crate::alerts::notify::{Details, Field, Link, LinkStyle, Snippet, Text, Tone};
@@ -632,8 +632,13 @@ impl AlertMessage<'_> {
 
         let local = expires_at.with_timezone(&time_zone);
 
+        let lead = match facts.expiry {
+            Expiry::Certificate => "The certificate for ",
+            Expiry::Domain => "The domain ",
+        };
+
         Details {
-            summary: Text::from("The certificate for ")
+            summary: Text::from(lead)
                 .bold(facts.domain.as_str())
                 .plain(format!(" {verb}"))
                 .bold(span)
@@ -1720,6 +1725,7 @@ mod tests {
             AlertFacts::Cert(CertFacts {
                 domain: "app.inboxjot.com".to_string(),
                 expires_at: Some(Utc.with_ymd_and_hms(2026, 11, 9, 23, 59, 0).unwrap()),
+                expiry: Expiry::Certificate,
             }),
         );
         case.target = Target::Check;
@@ -1734,6 +1740,7 @@ mod tests {
         case.facts = AlertFacts::Cert(CertFacts {
             domain: "app.inboxjot.com".to_string(),
             expires_at: Some(Utc.with_ymd_and_hms(2026, 10, 25, 8, 0, 0).unwrap()),
+            expiry: Expiry::Certificate,
         });
         assert_eq!(
             case.details(Moment::Firing).summary.to_string(),
