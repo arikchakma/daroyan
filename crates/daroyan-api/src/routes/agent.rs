@@ -1,6 +1,7 @@
+use std::future::Future;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -18,7 +19,7 @@ use daroyan_protocol::enroll::{EnrollRequest, EnrollResponse};
 use daroyan_protocol::message::{AgentMessage, ApiMessage};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc::{self, Receiver};
-use tokio::time::{Instant, interval, sleep_until};
+use tokio::time::{Instant, interval, sleep_until, timeout};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -28,6 +29,7 @@ use crate::layers::client_ip::ClientIp;
 
 const PING_INTERVAL: Duration = Duration::from_secs(20);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -118,14 +120,18 @@ async fn relay_agent_socket(
 
     loop {
         tokio::select! {
-            _ = ping.tick() => sink.send(Message::Ping(Bytes::new())).await?,
+            _ = ping.tick() => limit_send(sink.send(Message::Ping(Bytes::new()))).await?,
             () = sleep_until(last_seen + IDLE_TIMEOUT) => {
                 bail!("no message from the agent in {} seconds", IDLE_TIMEOUT.as_secs());
             }
             command = commands.recv() => match command {
-                Some(command) => sink.send(Message::text(serde_json::to_string(&command)?)).await?,
+                Some(command) => {
+                    let text = serde_json::to_string(&command)?;
+
+                    limit_send(sink.send(Message::text(text))).await?;
+                }
                 None => {
-                    sink.send(Message::Close(None)).await.ok();
+                    limit_send(sink.send(Message::Close(None))).await.ok();
                     return Ok(());
                 }
             },
@@ -144,6 +150,17 @@ async fn relay_agent_socket(
             }
         }
     }
+}
+
+async fn limit_send<F>(send: F) -> anyhow::Result<()>
+where
+    F: Future<Output = std::result::Result<(), axum::Error>>,
+{
+    timeout(SEND_TIMEOUT, send).await.map_err(|_| {
+        anyhow!("the agent took no data for {} seconds", SEND_TIMEOUT.as_secs())
+    })??;
+
+    Ok(())
 }
 
 async fn handle_agent_message(state: &AppState, server_id: &ServerId, text: &str) {

@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::future::Future;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -14,9 +15,9 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc::Receiver;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use crate::command::{HeldProcesses, run_command};
@@ -25,6 +26,7 @@ use crate::config::Config;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const RECONNECT_MAX: Duration = Duration::from_secs(60);
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const QUEUE_LIMIT: usize = 60;
 const LOG_QUEUE_BYTES: usize = 10 * 1024 * 1024;
 const LOG_CHUNK_BYTES: usize = 256 * 1024;
@@ -247,7 +249,7 @@ where
                         }
                         Err(error) => warn!("ignored a message from the API: {error}"),
                     },
-                    Message::Ping(_) => sink.flush().await?,
+                    Message::Ping(_) => limit_send(sink.flush()).await?,
                     Message::Close(_) => bail!("the API closed the connection"),
                     _ => {}
                 }
@@ -271,7 +273,19 @@ async fn send_message<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    sink.send(Message::text(serde_json::to_string(message)?)).await?;
+    let text = serde_json::to_string(message)?;
+
+    limit_send(sink.send(Message::text(text))).await
+}
+
+async fn limit_send<F>(send: F) -> Result<()>
+where
+    F: Future<Output = Result<(), SocketError>>,
+{
+    timeout(SEND_TIMEOUT, send).await.map_err(|_| {
+        anyhow!("the API took no data for {} seconds", SEND_TIMEOUT.as_secs())
+    })??;
+
     Ok(())
 }
 
@@ -295,6 +309,7 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio_tungstenite::accept_hdr_async;
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+    use tokio_tungstenite::tungstenite::protocol::Role;
 
     use super::*;
     use crate::collect::Collector;
@@ -453,5 +468,35 @@ mod tests {
             ok: false,
             error: Some("commands are turned off on this server".to_string()),
         })));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drops_a_connection_that_takes_no_data() {
+        let (agent_side, _api_side) = tokio::io::duplex(1024);
+        let ws = WebSocketStream::from_raw_socket(agent_side, Role::Client, None).await;
+
+        let config = Config::default();
+        let held = HeldProcesses::default();
+        let mut outbox = Outbox::default();
+        outbox.push_logs(make_batch(100, 1024, 0));
+        let (_reports_tx, mut reports) = mpsc::channel(1);
+        let (_logs_tx, mut logs) = mpsc::channel(1);
+        let (_stopping_tx, stopping) = watch::channel(false);
+        let started = Instant::now();
+
+        let result = run_session(
+            ws,
+            &config,
+            &held,
+            &mut reports,
+            &mut logs,
+            &stopping,
+            &mut outbox,
+        )
+        .await;
+
+        let error = result.unwrap_err().to_string();
+        assert_eq!(error, "the API took no data for 10 seconds");
+        assert_eq!(started.elapsed(), SEND_TIMEOUT);
     }
 }
