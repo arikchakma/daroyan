@@ -279,7 +279,7 @@ async fn fires_and_resolves_alerts_through_a_webhook() {
     assert_eq!(firing[0]["target_name"], "worker-1");
     assert_eq!(firing[0]["subject"], "CPU");
     assert_eq!(firing[0]["value"], "34%");
-    wait_until(|| events().len() == 2 && slack_count() == 1).await;
+    wait_until(|| events().len() == 2 && slack_count() == 2).await;
     let rule_id = rule["id"].as_str().unwrap();
     let deliveries: Vec<Value> = http
         .get(format!("{base}/v1/alert-rules/{rule_id}/deliveries"))
@@ -310,7 +310,7 @@ async fn fires_and_resolves_alerts_through_a_webhook() {
     assert_eq!(backtest["is_supported"], false);
     let firing_body = received.lock().unwrap()[1].clone();
     assert_eq!(firing_body["event"], "alert.firing");
-    assert_eq!(firing_body["title"], "Critical: High CPU");
+    assert_eq!(firing_body["title"], "Critical: High CPU · worker-1");
     assert!(
         firing_body["url"]
             .as_str()
@@ -337,7 +337,7 @@ async fn fires_and_resolves_alerts_through_a_webhook() {
     assert_eq!(list_alerts(&http, &base, "resolved").await.len(), 1);
     wait_until(|| {
         events().len() == 3
-            && slack_count() == 2
+            && slack_count() == 3
             && slack_updates.lock().unwrap().len() == 1
             && slack_reactions.lock().unwrap().len() == 1
     })
@@ -350,16 +350,33 @@ async fn fires_and_resolves_alerts_through_a_webhook() {
         posts[0]["text"]
             .as_str()
             .unwrap()
-            .starts_with("🔴 Critical: High CPU: CPU at 34%")
+            .starts_with("🔴 Critical: High CPU · worker-1: CPU at 34%")
     );
-    assert_eq!(posts[0]["blocks"][0]["text"]["text"], "*🔴 Critical: High CPU*");
+    assert_eq!(
+        posts[0]["blocks"][0]["text"]["text"],
+        "*🔴 Critical: High CPU · worker-1*"
+    );
+    let parent_types: Vec<&str> = posts[0]["attachments"][0]["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| block["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(parent_types, ["section", "actions"]);
     assert_eq!(posts[1]["thread_ts"], "1730000000.000001");
-    assert_eq!(posts[1]["reply_broadcast"], true);
-    assert_eq!(posts[1]["blocks"][0]["text"]["text"], "*✅ Resolved: High CPU*");
+    assert_eq!(posts[1].get("reply_broadcast"), None);
+    assert_eq!(posts[1].get("blocks"), None);
+    assert!(posts[1]["attachments"][0]["blocks"][0]["fields"].is_array());
+    assert_eq!(posts[2]["thread_ts"], "1730000000.000001");
+    assert_eq!(posts[2].get("reply_broadcast"), None);
+    assert_eq!(
+        posts[2]["blocks"][0]["text"]["text"],
+        "*✅ Resolved: High CPU · worker-1*"
+    );
 
     let update = slack_updates.lock().unwrap()[0].clone();
     assert_eq!(update["ts"], "1730000000.000001");
-    assert_eq!(update["blocks"][0]["text"]["text"], "*🔴 Critical: High CPU*");
+    assert_eq!(update["blocks"][0]["text"]["text"], "*🔴 Critical: High CPU · worker-1*");
     assert_eq!(update["attachments"][0]["color"], "#D93025");
     assert_eq!(
         update["attachments"][0]["blocks"][0],

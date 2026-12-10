@@ -250,7 +250,7 @@ async fn opens_and_resolves_outages_as_a_site_goes_down_and_up() {
     engine.check_alerts(Utc::now()).await.unwrap();
 
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(titles(), ["Critical: API Down", "Resolved: API Down"]);
+    assert_eq!(titles(), ["Critical: API Down · API", "Resolved: API Down · API"]);
 
     let checks: Vec<Value> = http
         .get(format!("{base}/v1/uptime-checks"))
@@ -369,10 +369,10 @@ async fn opens_and_resolves_outages_as_a_site_goes_down_and_up() {
     assert_eq!(
         titles()[2..],
         [
-            "[P2] Warning: Slow Responses",
-            "[P2] Still firing: Slow Responses",
-            "[P2] Critical: Slow Responses",
-            "[P2] Resolved: Slow Responses"
+            "[P2] Warning: Slow Responses · Slow API",
+            "[P2] Still firing: Slow Responses · Slow API",
+            "[P2] Critical: Slow Responses · Slow API",
+            "[P2] Resolved: Slow Responses · Slow API"
         ]
     );
 
