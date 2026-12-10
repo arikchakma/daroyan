@@ -307,32 +307,22 @@ pub struct ChatMessage {
     pub payload: Option<Value>,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Thread<'a> {
-    pub parent: &'a ChatMessage,
-    pub broadcast: bool,
-}
-
 pub async fn send_notice(
     config: &IntegrationConfig,
     notice: &Notice,
-    thread: Option<Thread<'_>>,
+    parent: Option<&ChatMessage>,
 ) -> Result<Option<ChatMessage>, String> {
     let request = match config {
-        IntegrationConfig::Slack { api_url, bot_token, channel_id, .. } => CLIENT
-            .post(format!("{}/api/chat.postMessage", api_url.trim_end_matches('/')))
-            .bearer_auth(bot_token)
-            .json(&build_slack_message(channel_id, notice, thread)),
+        IntegrationConfig::Slack { api_url, bot_token, channel_id, .. } => {
+            return send_slack_notice(api_url, bot_token, channel_id, notice, parent)
+                .await;
+        }
         IntegrationConfig::Discord { webhook_url } => {
             CLIENT.post(webhook_url).json(&build_discord_message(notice))
         }
         IntegrationConfig::Telegram { bot_token, chat_id } => CLIENT
             .post(format!("https://api.telegram.org/bot{bot_token}/sendMessage"))
-            .json(&build_telegram_message(
-                chat_id,
-                notice,
-                thread.map(|thread| thread.parent),
-            )),
+            .json(&build_telegram_message(chat_id, notice, parent)),
         IntegrationConfig::Webhook { url } => CLIENT.post(url).json(&json!({
             "event": notice.event,
             "title": notice.title,
@@ -344,14 +334,53 @@ pub async fn send_notice(
     };
 
     let answer = execute(request).await?;
-    let payload = match config {
-        IntegrationConfig::Slack { .. } if thread.is_none() => {
-            Some(build_slack_body(notice))
+    let IntegrationConfig::Telegram { chat_id, .. } = config else { return Ok(None) };
+    Ok(answer.and_then(|answer| read_telegram_message(chat_id, &answer)))
+}
+
+async fn send_slack_notice(
+    api_url: &str,
+    bot_token: &str,
+    channel_id: &str,
+    notice: &Notice,
+    parent: Option<&ChatMessage>,
+) -> Result<Option<ChatMessage>, String> {
+    let url = format!("{}/api/chat.postMessage", api_url.trim_end_matches('/'));
+    let post = |message: Value, thread_ts: Option<&str>| {
+        let mut message = message;
+        message["channel"] = json!(channel_id);
+        if let Some(thread_ts) = thread_ts {
+            message["thread_ts"] = json!(thread_ts);
         }
-        _ => None,
+        execute(CLIENT.post(&url).bearer_auth(bot_token).json(&message))
     };
 
-    Ok(answer.and_then(|answer| read_chat_message(config, &answer, payload)))
+    if let Some(parent) = parent.filter(|parent| parent.channel_id == channel_id) {
+        post(build_slack_body(notice), Some(&parent.message_id)).await?;
+        return Ok(None);
+    }
+
+    let payload = build_slack_parent(notice);
+    let Some(answer) = post(payload.clone(), None).await? else { return Ok(None) };
+    let (Some(channel_id), Some(message_id)) =
+        (answer["channel"].as_str(), answer["ts"].as_str())
+    else {
+        return Ok(None);
+    };
+
+    let details = slack_detail_blocks(notice);
+    if !details.is_empty()
+        && let Err(error) =
+            post(wrap_slack_blocks(notice, details), Some(message_id)).await
+    {
+        tracing::warn!(error = %error, "send the alert details");
+    }
+
+    Ok(Some(ChatMessage {
+        channel_id: channel_id.to_string(),
+        message_id: message_id.to_string(),
+        payload: Some(payload),
+    }))
 }
 
 pub async fn update_parent(
@@ -367,7 +396,7 @@ pub async fn update_parent(
         let Some(original) = &parent.payload else { return Ok(None) };
         mark_resolved(original, notice)
     } else {
-        build_slack_body(notice)
+        build_slack_parent(notice)
     };
 
     let mut request_body = body.clone();
@@ -443,42 +472,12 @@ async fn execute(request: reqwest::RequestBuilder) -> Result<Option<Value>, Stri
     Err(format!("HTTP {}: {}", status.as_u16(), detail.trim()))
 }
 
-fn read_chat_message(
-    config: &IntegrationConfig,
-    answer: &Value,
-    payload: Option<Value>,
-) -> Option<ChatMessage> {
-    let (channel_id, message_id) = match config {
-        IntegrationConfig::Slack { .. } => {
-            (answer["channel"].as_str()?.to_string(), answer["ts"].as_str()?.to_string())
-        }
-        IntegrationConfig::Telegram { chat_id, .. } => {
-            (chat_id.clone(), answer["result"]["message_id"].as_i64()?.to_string())
-        }
-        IntegrationConfig::Discord { .. } | IntegrationConfig::Webhook { .. } => {
-            return None;
-        }
-    };
-
-    Some(ChatMessage { channel_id, message_id, payload })
-}
-
-fn build_slack_message(
-    channel_id: &str,
-    notice: &Notice,
-    thread: Option<Thread<'_>>,
-) -> Value {
-    let mut message = build_slack_body(notice);
-    message["channel"] = json!(channel_id);
-
-    if let Some(thread) = thread.filter(|thread| thread.parent.channel_id == channel_id) {
-        message["thread_ts"] = json!(thread.parent.message_id);
-        if thread.broadcast {
-            message["reply_broadcast"] = json!(true);
-        }
-    }
-
-    message
+fn read_telegram_message(chat_id: &str, answer: &Value) -> Option<ChatMessage> {
+    Some(ChatMessage {
+        channel_id: chat_id.to_string(),
+        message_id: answer["result"]["message_id"].as_i64()?.to_string(),
+        payload: None,
+    })
 }
 
 fn mark_resolved(original: &Value, notice: &Notice) -> Value {
@@ -544,24 +543,16 @@ fn build_slack_text(notice: &Notice) -> String {
     }
 }
 
-fn build_slack_body(notice: &Notice) -> Value {
-    let details = &notice.details;
-    let title = slack_section(format!(
-        "*{}{}*",
-        notice.tone.emoji(),
-        escape_slack(&notice.title)
-    ));
-
-    let mut blocks = Vec::new();
+fn slack_summary_block(notice: &Notice) -> Option<Value> {
     let summary = notice.summary();
-    if !summary.is_empty() {
-        blocks.push(slack_section(summary.render_within(
-            escape_slack,
-            "*",
-            "*",
-            SLACK_MAX_TEXT,
-        )));
-    }
+    (!summary.is_empty()).then(|| {
+        slack_section(summary.render_within(escape_slack, "*", "*", SLACK_MAX_TEXT))
+    })
+}
+
+fn slack_detail_blocks(notice: &Notice) -> Vec<Value> {
+    let details = &notice.details;
+    let mut blocks = Vec::new();
 
     for fields in details.shown_fields().chunks(SLACK_MAX_FIELDS) {
         let fields: Vec<Value> = fields
@@ -594,24 +585,47 @@ fn build_slack_body(notice: &Notice) -> Value {
         )));
     }
 
-    blocks.extend(slack_actions(notice));
-    if let Some(context) = &details.context {
-        blocks.push(json!({
+    blocks
+}
+
+fn build_slack_parent(notice: &Notice) -> Value {
+    let blocks = slack_summary_block(notice)
+        .into_iter()
+        .chain(slack_actions(notice))
+        .collect();
+
+    with_slack_title(notice, wrap_slack_blocks(notice, blocks))
+}
+
+fn build_slack_body(notice: &Notice) -> Value {
+    let context = notice.details.context.as_ref().map(|context| {
+        json!({
             "type": "context",
             "elements": [{ "type": "mrkdwn", "text": cut_escaped(context, escape_slack, SLACK_MAX_TEXT) }],
-        }));
-    }
+        })
+    });
+    let blocks = slack_summary_block(notice)
+        .into_iter()
+        .chain(slack_detail_blocks(notice))
+        .chain(slack_actions(notice))
+        .chain(context)
+        .collect();
 
+    with_slack_title(notice, wrap_slack_blocks(notice, blocks))
+}
+
+// Slack shows `text` above a message that only has attachments, so the
+// title goes in a top-level block and `text` stays a notification fallback.
+fn with_slack_title(notice: &Notice, mut body: Value) -> Value {
+    let title = format!("*{}{}*", notice.tone.emoji(), escape_slack(&notice.title));
+    body["blocks"] = json!([slack_section(title)]);
+    body
+}
+
+fn wrap_slack_blocks(notice: &Notice, mut blocks: Vec<Value>) -> Value {
     blocks.truncate(SLACK_MAX_BLOCKS - 1);
 
-    // Slack shows `text` above a message that only has attachments, so the
-    // title goes in a top-level block and `text` stays a notification fallback.
-    let mut body = json!({
-        "text": build_slack_text(notice),
-        "blocks": [title],
-        "attachments": [],
-    });
-
+    let mut body = json!({ "text": build_slack_text(notice), "attachments": [] });
     if !blocks.is_empty() {
         body["attachments"] = json!([{
             "color": format!("#{:06X}", notice.tone.color()),
@@ -1024,8 +1038,34 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_slack_parent_short() {
+        let message = build_slack_parent(&make_notice(make_details()));
+
+        assert_eq!(
+            message["blocks"][0]["text"]["text"],
+            "*🔴 Critical: InboxJot error spike*"
+        );
+
+        let blocks = message["attachments"][0]["blocks"].as_array().unwrap();
+        let types: Vec<&str> =
+            blocks.iter().map(|block| block["type"].as_str().unwrap()).collect();
+        assert_eq!(types, ["section", "actions"]);
+        assert_eq!(blocks[0]["text"]["text"], "*11 error lines* in the last 5m.");
+    }
+
+    #[test]
+    fn puts_the_slack_details_in_the_thread() {
+        let blocks = slack_detail_blocks(&make_notice(make_details()));
+        let types: Vec<&str> =
+            blocks.iter().map(|block| block["type"].as_str().unwrap()).collect();
+        assert_eq!(types, ["section", "section", "section"]);
+
+        assert!(slack_detail_blocks(&make_notice(Details::default())).is_empty());
+    }
+
+    #[test]
     fn builds_slack_blocks() {
-        let message = build_slack_message("C1", &make_notice(make_details()), None);
+        let message = build_slack_body(&make_notice(make_details()));
 
         assert_eq!(
             message["text"],
@@ -1061,7 +1101,7 @@ mod tests {
 
     #[test]
     fn falls_back_to_the_body_and_url() {
-        let message = build_slack_message("C1", &make_notice(Details::default()), None);
+        let message = build_slack_parent(&make_notice(Details::default()));
         let blocks = message["attachments"][0]["blocks"].as_array().unwrap();
 
         assert_eq!(blocks[0]["text"]["text"], "Inboxjot Server · Logs: 11 lines");
@@ -1114,7 +1154,7 @@ mod tests {
             ..make_details()
         };
 
-        let message = build_slack_message("C1", &make_notice(details), None);
+        let message = build_slack_body(&make_notice(details));
         let blocks = message["attachments"][0]["blocks"].as_array().unwrap();
         assert!(blocks.len() < SLACK_MAX_BLOCKS);
 
@@ -1174,7 +1214,7 @@ mod tests {
             "[Runbook](https://wiki.test/a_%28b%29)"
         );
 
-        let slack = build_slack_message("C1", &make_notice(details), None);
+        let slack = build_slack_body(&make_notice(details));
         assert!(!slack.to_string().contains("*Error*"));
     }
 
@@ -1208,26 +1248,8 @@ mod tests {
     }
 
     #[test]
-    fn replies_in_the_thread_of_the_same_channel() {
+    fn replies_in_the_telegram_thread() {
         let notice = make_notice(Details::default());
-        let parent = chat_message("C1", "1730000000.000100");
-        let broadcast = Thread { parent: &parent, broadcast: true };
-
-        let reply = build_slack_message("C1", &notice, Some(broadcast));
-        assert_eq!(reply["thread_ts"], "1730000000.000100");
-        assert_eq!(reply["reply_broadcast"], true);
-
-        let quiet = build_slack_message(
-            "C1",
-            &notice,
-            Some(Thread { broadcast: false, ..broadcast }),
-        );
-        assert_eq!(quiet["thread_ts"], "1730000000.000100");
-        assert_eq!(quiet.get("reply_broadcast"), None);
-
-        let moved = build_slack_message("C2", &notice, Some(broadcast));
-        assert_eq!(moved.get("thread_ts"), None);
-
         let parent = chat_message("42", "7");
         let reply = build_telegram_message("42", &notice, Some(&parent));
         assert_eq!(reply["reply_parameters"]["message_id"], 7);
@@ -1239,38 +1261,10 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_posted_message() {
-        let slack = IntegrationConfig::Slack {
-            api_url: "https://slack.com".to_string(),
-            bot_token: "xoxb-1".to_string(),
-            channel_id: "C1".to_string(),
-            channel_name: "alerts".to_string(),
-        };
-        let answer = json!({ "ok": true, "channel": "C1", "ts": "1.2" });
-        assert_eq!(
-            read_chat_message(&slack, &answer, Some(json!({ "text": "hi" }))),
-            Some(ChatMessage {
-                payload: Some(json!({ "text": "hi" })),
-                ..chat_message("C1", "1.2")
-            })
-        );
-        assert_eq!(read_chat_message(&slack, &json!({ "ok": true }), None), None);
-
-        let telegram = IntegrationConfig::Telegram {
-            bot_token: "1:token".to_string(),
-            chat_id: "42".to_string(),
-        };
-        assert_eq!(
-            read_chat_message(
-                &telegram,
-                &json!({ "ok": true, "result": { "message_id": 7 } }),
-                None
-            ),
-            Some(chat_message("42", "7"))
-        );
-
-        let webhook = IntegrationConfig::Webhook { url: "https://hook.test".to_string() };
-        assert_eq!(read_chat_message(&webhook, &json!({ "ts": "1.2" }), None), None);
+    fn reads_the_posted_telegram_message() {
+        let answer = json!({ "ok": true, "result": { "message_id": 7 } });
+        assert_eq!(read_telegram_message("42", &answer), Some(chat_message("42", "7")));
+        assert_eq!(read_telegram_message("42", &json!({ "ok": true })), None);
     }
 
     #[tokio::test]

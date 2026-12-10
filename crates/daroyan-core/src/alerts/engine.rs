@@ -19,8 +19,7 @@ use crate::alerts::integrations::IntegrationConfig;
 use crate::alerts::logins::{LOGIN_WINDOW_MS, LoginHit, find_login_hits};
 use crate::alerts::message::{AlertMessage, Moment};
 use crate::alerts::notify::{
-    ChatMessage, Details, Notice, Thread, Tone, add_resolved_reaction, send_notice,
-    update_parent,
+    ChatMessage, Details, Notice, Tone, add_resolved_reaction, send_notice, update_parent,
 };
 use crate::alerts::rules::{
     Condition, MAX_METRIC_GROUPS, NoData, RuleOptions, Scope, Target, TraceRule,
@@ -883,10 +882,10 @@ impl AlertEngine {
         summary
     }
 
-    fn make_title(parsed: &ParsedRule, prefix: &str, rule: &AlertRule) -> String {
+    fn make_title(parsed: &ParsedRule, prefix: &str, name: &str) -> String {
         match &parsed.options.severity_label {
-            Some(label) => format!("[{label}] {prefix}: {}", rule.name),
-            None => format!("{prefix}: {}", rule.name),
+            Some(label) => format!("[{label}] {prefix}: {name}"),
+            None => format!("{prefix}: {name}"),
         }
     }
 
@@ -977,7 +976,11 @@ impl AlertEngine {
         Notice {
             event: if moment.is_resolved() { "alert.resolved" } else { "alert.firing" },
             tone: moment.tone(&alert.severity),
-            title: Self::make_title(parsed, prefix, rule),
+            title: Self::make_title(
+                parsed,
+                prefix,
+                &format!("{} · {target_name}", rule.name),
+            ),
             body,
             url: message.url(),
             data: describe_alert(rule, target, &target_id, target_name, alert),
@@ -1023,7 +1026,7 @@ impl AlertEngine {
 
         let prefix = if level == Level::Warning { "Warning" } else { "Critical" };
         let body = format!(
-            "{target_name} · {}: {}\n{}",
+            "{}: {}\n{}",
             alert.subject,
             alert.value,
             self.describe(parsed, rule)
@@ -1105,7 +1108,7 @@ impl AlertEngine {
         };
 
         let body = format!(
-            "{target_name} · {}: {} (was a warning)\n{}",
+            "{}: {} (was a warning)\n{}",
             alert.subject,
             reading.label,
             self.describe(parsed, rule)
@@ -1171,7 +1174,7 @@ impl AlertEngine {
             u32::try_from((now - alert.started_at).num_seconds()).unwrap_or_default();
 
         let body = format!(
-            "{target_name} · {}: {} for {}\n{}",
+            "{}: {} for {}\n{}",
             alert.subject,
             alert.value,
             format_duration(lasted),
@@ -1196,7 +1199,7 @@ impl AlertEngine {
             rule,
             parsed,
             alert,
-            Some(Reply::Quiet),
+            Some(Reply::Update),
         )
         .await
     }
@@ -1224,7 +1227,7 @@ impl AlertEngine {
         };
 
         let body = format!(
-            "{target_name} · {} is back to normal after {}",
+            "{} is back to normal after {}",
             alert.subject,
             format_duration(lasted)
         );
@@ -1323,7 +1326,7 @@ impl AlertEngine {
                     .unwrap_or_default();
 
                 let body = format!(
-                    "{target_name} · {}: {} for {}\nThe mute ended and it is still firing.",
+                    "{}: {} for {}\nThe mute ended and it is still firing.",
                     alert.subject,
                     alert.value,
                     format_duration(lasted)
@@ -1348,7 +1351,7 @@ impl AlertEngine {
                     rule,
                     &parsed,
                     alert,
-                    Some(Reply::Broadcast),
+                    Some(Reply::Update),
                 )
                 .await?;
             }
@@ -1509,7 +1512,7 @@ impl AlertEngine {
                 let summary = Notice {
                     event: "alert.limited",
                     tone: Tone::Warning,
-                    title: Self::make_title(parsed, "Limit reached", rule),
+                    title: Self::make_title(parsed, "Limit reached", &rule.name),
                     body: format!(
                         "{limit} messages in the last hour, so this rule is quiet until {}\nSee every alert in Daroyan.",
                         format_clock(until, time_zone)
@@ -1552,8 +1555,7 @@ pub struct DeliveryLog {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reply {
-    Quiet,
-    Broadcast,
+    Update,
     Escalate,
     Resolve,
 }
@@ -1561,10 +1563,6 @@ pub enum Reply {
 impl Reply {
     fn updates_parent(self) -> bool {
         matches!(self, Self::Escalate | Self::Resolve)
-    }
-
-    fn is_broadcast(self) -> bool {
-        matches!(self, Self::Broadcast | Self::Escalate | Self::Resolve)
     }
 }
 
@@ -1651,15 +1649,12 @@ async fn send_and_log(
         }
         _ => None,
     };
-    let thread = parent
-        .as_ref()
-        .zip(reply)
-        .map(|((_, parent), reply)| Thread { parent, broadcast: reply.is_broadcast() });
-
     let config =
         serde_json::from_value::<IntegrationConfig>(integration.config.clone()).ok();
     let outcome = match &config {
-        Some(config) => send_notice(config, notice, thread).await,
+        Some(config) => {
+            send_notice(config, notice, parent.as_ref().map(|(_, parent)| parent)).await
+        }
         None => {
             Err("The integration settings are unreadable. Edit and save it again"
                 .to_string())
