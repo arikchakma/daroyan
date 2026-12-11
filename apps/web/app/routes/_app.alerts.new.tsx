@@ -68,8 +68,20 @@ function readMetricDraft(params: URLSearchParams): RuleDraft | undefined {
   };
 }
 
+function readTraceDraft(params: URLSearchParams): RuleDraft | undefined {
+  const service = params.get('traceService');
+  if (!service) {
+    return undefined;
+  }
+  return {
+    name: `${service} Errors`,
+    condition: { kind: 'trace_errors', above: 5, within_secs: 300, service, spans: 'entry', group_by: 'service' },
+    critical: '5',
+  };
+}
+
 export default function NewRulePage() {
   const [searchParams] = useSearchParams();
 
-  return <RuleForm draft={readCheckDraft(searchParams) ?? readCronDraft(searchParams) ?? readLogDraft(searchParams) ?? readMetricDraft(searchParams)} />;
+  return <RuleForm draft={readCheckDraft(searchParams) ?? readCronDraft(searchParams) ?? readLogDraft(searchParams) ?? readMetricDraft(searchParams) ?? readTraceDraft(searchParams)} />;
 }

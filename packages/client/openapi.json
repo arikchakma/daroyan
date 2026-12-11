@@ -2482,6 +2482,134 @@
         }
       }
     },
+    "/v1/service-map": {
+      "get": {
+        "operationId": "get_service_map",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Time in ms. Defaults to 24 hours before `until`",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Time in ms. Defaults to the last minute that is fully rolled up, about two minutes ago",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceEdge"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/services": {
+      "get": {
+        "operationId": "get_services",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Time in ms. Defaults to 24 hours before `until`",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Time in ms. Defaults to the last minute that is fully rolled up, about two minutes ago",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Service"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/services/{service}": {
+      "get": {
+        "operationId": "get_service",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Time in ms. Defaults to 24 hours before `until`",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Time in ms. Defaults to the last minute that is fully rolled up, about two minutes ago",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/status-pages": {
       "get": {
         "operationId": "list_status_pages",
@@ -7151,6 +7279,14 @@
           "resolve"
         ]
       },
+      "NodeKind": {
+        "type": "string",
+        "enum": [
+          "service",
+          "database",
+          "external"
+        ]
+      },
       "Outcome": {
         "type": "string",
         "enum": [
@@ -8211,6 +8347,243 @@
           "healthy",
           "warning",
           "down"
+        ]
+      },
+      "Service": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ServiceLatency"
+          },
+          {
+            "type": "object",
+            "required": [
+              "service",
+              "requests",
+              "errors",
+              "last_seen_at",
+              "points"
+            ],
+            "properties": {
+              "errors": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "last_seen_at": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ServicePoint"
+                }
+              },
+              "requests": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "service": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "ServiceDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Service"
+          },
+          {
+            "type": "object",
+            "required": [
+              "until",
+              "slot_ms",
+              "endpoints",
+              "databases",
+              "externals",
+              "callers",
+              "callees"
+            ],
+            "properties": {
+              "callees": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ServiceEdge"
+                }
+              },
+              "callers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ServiceEdge"
+                }
+              },
+              "databases": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ServiceOperation"
+                }
+              },
+              "endpoints": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ServiceOperation"
+                }
+              },
+              "externals": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ServiceOperation"
+                }
+              },
+              "slot_ms": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "until": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ]
+      },
+      "ServiceEdge": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ServiceLatency"
+          },
+          {
+            "type": "object",
+            "required": [
+              "caller",
+              "callee",
+              "callee_kind",
+              "requests",
+              "errors"
+            ],
+            "properties": {
+              "callee": {
+                "type": "string"
+              },
+              "callee_kind": {
+                "$ref": "#/components/schemas/NodeKind"
+              },
+              "caller": {
+                "type": "string"
+              },
+              "errors": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "requests": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              }
+            }
+          }
+        ]
+      },
+      "ServiceLatency": {
+        "type": "object",
+        "properties": {
+          "p50_us": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "p95_us": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "p99_us": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "ServiceOperation": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ServiceLatency"
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "requests",
+              "errors",
+              "total_us"
+            ],
+            "properties": {
+              "errors": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string"
+              },
+              "requests": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "system": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "total_us": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ]
+      },
+      "ServicePoint": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ServiceLatency"
+          },
+          {
+            "type": "object",
+            "required": [
+              "at",
+              "requests",
+              "errors"
+            ],
+            "properties": {
+              "at": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "errors": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "requests": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              }
+            }
+          }
         ]
       },
       "SlackChannel": {

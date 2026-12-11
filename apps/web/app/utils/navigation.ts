@@ -29,6 +29,7 @@ export const NAV_SECTIONS: NavSection[] = [
     label: 'Telemetry',
     items: [
       { label: 'Issues', icon: 'triangle-alert', path: '/issues', shortcut: 'E' },
+      { label: 'Services', icon: 'layout-grid', path: '/services', shortcut: 'V' },
       { label: 'Traces', icon: 'layers', path: '/traces', shortcut: 'T' },
       { label: 'Logs', icon: 'terminal', path: '/logs', shortcut: 'L' },
       { label: 'Metrics', icon: 'chart-line', path: '/metrics', shortcut: 'M' },

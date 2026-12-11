@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 
 use axum::Router;
 use daroyan_api::app::{build_app, open_state};
+use daroyan_core::analytics::services::roll_up_spans;
 use daroyan_core::config::Config;
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -301,6 +302,34 @@ async fn ingests_otlp_traces_and_groups_exceptions() {
         .unwrap();
     assert_eq!(services[0]["service"], "checkout");
     assert_eq!(services[0]["error_count"], 2);
+
+    let rolled_at = chrono::Utc::now().timestamp_millis() + 120_000;
+    analytics.run(|conn| roll_up_spans(conn, rolled_at)).unwrap();
+    let services: Value = http
+        .get(format!("{base}/v1/services?until={rolled_at}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(services[0]["service"], "checkout");
+    assert_eq!(services[0]["requests"], 2);
+    assert_eq!(services[0]["errors"], 2);
+    assert!(services[0]["p95_us"].as_f64().unwrap() > 150_000.0);
+    let service: Value = http
+        .get(format!("{base}/v1/services/checkout?until={rolled_at}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(service["endpoints"][0]["name"], "POST /orders");
+    assert_eq!(service["endpoints"][0]["requests"], 2);
+    let missing_service =
+        http.get(format!("{base}/v1/services/nothing")).send().await.unwrap();
+    assert_eq!(missing_service.status(), StatusCode::NOT_FOUND);
 
     let issues: Value = http
         .get(format!("{base}/v1/issues"))

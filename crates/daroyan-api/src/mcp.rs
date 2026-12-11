@@ -150,6 +150,24 @@ fn list_tool_defs() -> Vec<ToolDef> {
             "Services that sent spans, with span and error counts."
         ),
         tool!(
+            "list_services",
+            GET,
+            "/v1/services",
+            "Services with their request count, error count and p50, p95 and p99 latency in microseconds, from their server and consumer spans, with about 48 points over the range."
+        ),
+        tool!(
+            "get_service",
+            GET,
+            "/v1/services/{service}",
+            "One service: requests, errors and latency over time, its endpoints, database queries and outside hosts by total time, and the services that call it and that it calls."
+        ),
+        tool!(
+            "get_service_map",
+            GET,
+            "/v1/service-map",
+            "Calls between services, and from services to databases and outside hosts, with request and error counts and latency in microseconds."
+        ),
+        tool!(
             "list_metrics",
             GET,
             "/v1/metrics",

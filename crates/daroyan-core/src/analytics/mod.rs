@@ -7,6 +7,7 @@ pub mod log_parse;
 pub mod metrics;
 pub mod server_events;
 pub mod server_states;
+pub mod services;
 pub mod spans;
 pub mod uptime_results;
 
@@ -49,6 +50,7 @@ use crate::error::{Error, ErrorName, Result};
 const FLUSH_INTERVAL: Duration = Duration::from_secs(5);
 const THREAD_SETTINGS: &str = "SET threads = 2;";
 const PURGE_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const ROLLUP_INTERVAL: Duration = Duration::from_secs(60);
 const UPTIME_RETENTION_DAYS: i64 = 90;
 const MAX_PENDING_ROWS: usize = 200_000;
 const MAX_SERVER_ROWS: usize = MAX_PENDING_ROWS / 10;
@@ -453,6 +455,7 @@ impl Analytics {
             conn.execute("DELETE FROM log_volume WHERE minute < ?", [volume_cutoff_ms])?;
 
             conn.execute("DELETE FROM spans WHERE started_at < ?", [cutoff_ms * 1_000])?;
+            conn.execute("DELETE FROM span_rollups WHERE minute < ?", [cutoff_ms])?;
             conn.execute(
                 "DELETE FROM span_exceptions WHERE occurred_at < ?",
                 [cutoff_ms * 1_000],
@@ -471,6 +474,11 @@ impl Analytics {
             Ok(())
         })
         .await
+    }
+
+    pub async fn roll_up_spans(&self) -> Result<usize> {
+        let now_ms = Utc::now().timestamp_millis();
+        self.write(move |conn| services::roll_up_spans(conn, now_ms)).await
     }
 
     pub async fn trim_to(
@@ -615,11 +623,17 @@ pub fn spawn_analytics_tasks(
         let mut flush = tokio::time::interval(FLUSH_INTERVAL);
         let mut purge = tokio::time::interval(PURGE_INTERVAL);
         let mut trim = tokio::time::interval(TRIM_INTERVAL);
+        let mut rollup = tokio::time::interval(ROLLUP_INTERVAL);
         loop {
             tokio::select! {
                 _ = flush.tick() => {
                     if let Err(error) = analytics.flush().await {
                         tracing::error!(error = %error, "flush analytics");
+                    }
+                }
+                _ = rollup.tick() => {
+                    if let Err(error) = analytics.roll_up_spans().await {
+                        tracing::error!(error = %error, "roll up spans");
                     }
                 }
                 _ = purge.tick() => {
@@ -928,6 +942,7 @@ mod tests {
                      CREATE TABLE container_states (taken_at BIGINT); \
                      CREATE TABLE server_events (occurred_at BIGINT); \
                      CREATE TABLE spans (started_at BIGINT); \
+                     CREATE TABLE span_rollups (minute BIGINT); \
                      CREATE TABLE span_exceptions (occurred_at BIGINT); \
                      CREATE TABLE uptime_results (checked_at BIGINT); \
                      CREATE TABLE cron_runs (finished_at BIGINT); \
@@ -986,6 +1001,7 @@ mod tests {
                      CREATE TABLE container_states (taken_at BIGINT); \
                      CREATE TABLE server_events (occurred_at BIGINT); \
                      CREATE TABLE spans (started_at BIGINT); \
+                     CREATE TABLE span_rollups (minute BIGINT); \
                      CREATE TABLE span_exceptions (occurred_at BIGINT); \
                      CREATE TABLE uptime_results (checked_at BIGINT); \
                      CREATE TABLE cron_runs (finished_at BIGINT); \
@@ -1103,6 +1119,7 @@ mod tests {
                      CREATE TABLE container_states (taken_at BIGINT); \
                      CREATE TABLE server_events (occurred_at BIGINT); \
                      CREATE TABLE spans (started_at BIGINT); \
+                     CREATE TABLE span_rollups (minute BIGINT); \
                      CREATE TABLE span_exceptions (occurred_at BIGINT); \
                      CREATE TABLE uptime_results (checked_at BIGINT); \
                      CREATE TABLE cron_runs (finished_at BIGINT); \
