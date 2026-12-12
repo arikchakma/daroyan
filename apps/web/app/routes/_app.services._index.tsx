@@ -3,7 +3,6 @@ import type { ColumnVisibilityState } from '@tanstack/react-table';
 import { Link } from 'react-router';
 
 import { Icon } from '~/components/icons/icon';
-import { ServiceMap } from '~/components/services/service-map';
 import { Button } from '~/components/ui/button';
 import { ColumnMenu } from '~/components/ui/column-menu';
 import { DataTable } from '~/components/ui/data-table';
@@ -21,22 +20,14 @@ import { readServiceRange, SERVICE_RANGES } from '~/utils/services';
 
 const COLUMNS_KEY = 'daroyan.services.list-columns';
 
-type ServicesView = 'list' | 'map';
-
-const VIEWS: { value: ServicesView; label: string }[] = [
-  { value: 'list', label: 'List' },
-  { value: 'map', label: 'Map' },
-];
-
 export function meta() {
   return [{ title: 'Services · Daroyan' }];
 }
 
 export default function ServicesPage() {
-  const { searchParams, search, setParams, reset } = useListParams();
+  const { searchParams, search, setParams, setSearch, reset } = useListParams();
   const rangeParam = searchParams.get('range');
   const range = readServiceRange(rangeParam);
-  const view = VIEWS.find((item) => item.value === searchParams.get('view'))?.value ?? 'list';
 
   const [hiddenColumns, setHiddenColumns] = useStoredState<ColumnVisibilityState>(COLUMNS_KEY, {});
   const { sorting, onSortingChange } = useSortParams({
@@ -46,12 +37,8 @@ export default function ServicesPage() {
 
   const { data: status } = useQuery(traceQueries.status());
   const { data: services, isLoading } = useQuery(serviceQueries.list(range.ms));
-  const { data: edges } = useQuery({ ...serviceQueries.map(range.ms), enabled: view === 'map' });
   const text = search.trim().toLowerCase();
   const shown = (services ?? []).filter((service) => service.service.toLowerCase().includes(text));
-  const shownEdges = (edges ?? []).filter(
-    (edge) => edge.caller.toLowerCase().includes(text) || edge.callee.toLowerCase().includes(text)
-  );
   const table = useServicesTable({
     services: shown,
     rangeMs: range.ms,
@@ -94,28 +81,15 @@ export default function ServicesPage() {
 
       <div className="flex flex-1 flex-col gap-2 px-3 pb-3">
         <ViewsToolbar
-          views={VIEWS}
-          view={view}
-          onViewChange={(next) => setParams({ view: next === 'list' ? null : next })}
           searchLabel="Search by service"
           search={search}
-          onSearchChange={(next) => setParams({ q: next || null })}
-          isViewChanged={view !== 'list' || !!search}
+          onSearchChange={setSearch}
+          isViewChanged={!!search}
           onReset={reset}
-          actions={
-            view === 'list' && <ColumnMenu labels={SERVICE_COLUMN_LABELS} hidden={hiddenColumns} onChange={setHiddenColumns} />
-          }
+          actions={<ColumnMenu labels={SERVICE_COLUMN_LABELS} hidden={hiddenColumns} onChange={setHiddenColumns} />}
         />
-        {view === 'list' ? (
-          <>
-            <DataTable table={table} label="Services" size="lg" isLoading={isLoading} />
-            {services && shown.length === 0 && <NoResults title="No services found" onReset={reset} />}
-          </>
-        ) : (
-          <div className="rounded-2xl border border-border-ring bg-surface-canvas">
-            {edges && <ServiceMap services={shown} edges={shownEdges} rangeMs={range.ms} range={rangeParam} />}
-          </div>
-        )}
+        <DataTable table={table} label="Services" size="lg" isLoading={isLoading} />
+        {services && shown.length === 0 && <NoResults title="No services found" onReset={reset} />}
       </div>
     </div>
   );

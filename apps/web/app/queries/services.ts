@@ -14,13 +14,6 @@ export const serviceQueries = {
       placeholderData: keepPreviousData,
       refetchInterval: REFRESH_MS,
     }),
-  map: (rangeMs: number) =>
-    queryOptions({
-      queryKey: [...serviceQueries.all(), 'map', rangeMs],
-      queryFn: () => request(apiClient.GET('/v1/service-map', { params: { query: { since: Date.now() - rangeMs } } })),
-      placeholderData: keepPreviousData,
-      refetchInterval: REFRESH_MS,
-    }),
   detail: (service: string, rangeMs: number) =>
     queryOptions({
       queryKey: [...serviceQueries.all(), 'detail', service, rangeMs],
