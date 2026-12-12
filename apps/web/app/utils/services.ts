@@ -13,6 +13,9 @@ export const SERVICE_RANGES = getTimeRanges(['1h', '6h', '24h', '7d']);
 
 const MINUTE_MS = 60_000;
 const HIGH_ERROR_PERCENT = 5;
+const IDLE_MS = 15 * MINUTE_MS;
+const LIST_POINTS = 48;
+const TRAFFIC_BARS = 24;
 
 export function readServiceRange(value: string | null) {
   return readTimeRange(SERVICE_RANGES, value);
@@ -66,6 +69,51 @@ export function formatErrorPercent(errors: number, requests: number) {
 
 export function isErrorRateHigh(errors: number, requests: number) {
   return (getErrorPercent(errors, requests) ?? 0) >= HIGH_ERROR_PERCENT;
+}
+
+export type ServiceStatus = 'healthy' | 'errors' | 'idle';
+
+export function getServiceStatus(service: Service, now = Date.now()): ServiceStatus {
+  if (now - service.last_seen_at > IDLE_MS) {
+    return 'idle';
+  }
+  if (isErrorRateHigh(service.errors, service.requests)) {
+    return 'errors';
+  }
+  return 'healthy';
+}
+
+export type TrafficBucket = { at: number; durationMs: number; requests: number; errors: number };
+
+export function getTrafficBuckets(service: Service, rangeMs: number, now = Date.now()) {
+  if (service.points.length === 0) {
+    return [];
+  }
+
+  const slotMs = Math.max(Math.ceil(rangeMs / (LIST_POINTS * MINUTE_MS)), 1) * MINUTE_MS;
+  const start = Math.ceil((now - rangeMs) / slotMs) * slotMs;
+  const latest = Math.max(...service.points.map((point) => point.at));
+  const end = latest + slotMs > now ? latest - slotMs : latest;
+  const byAt = new Map(service.points.map((point) => [point.at, point]));
+
+  const slots: TrafficBucket[] = [];
+  for (let at = start; at <= end; at += slotMs) {
+    const point = byAt.get(at);
+    slots.push({ at, durationMs: slotMs, requests: point?.requests ?? 0, errors: point?.errors ?? 0 });
+  }
+
+  const size = Math.ceil(slots.length / TRAFFIC_BARS);
+  const buckets: TrafficBucket[] = [];
+  for (let index = 0; index < slots.length; index += size) {
+    const group = slots.slice(index, index + size);
+    buckets.push({
+      at: group[0].at,
+      durationMs: group.length * slotMs,
+      requests: group.reduce((sum, slot) => sum + slot.requests, 0),
+      errors: group.reduce((sum, slot) => sum + slot.errors, 0),
+    });
+  }
+  return buckets;
 }
 
 export function getNodeKindLabel(kind: NodeKind) {

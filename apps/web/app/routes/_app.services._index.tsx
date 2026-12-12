@@ -12,13 +12,14 @@ import { PageBar } from '~/components/ui/page-bar';
 import { RadioMenu } from '~/components/ui/radio-menu';
 import { ViewsToolbar } from '~/components/ui/views-toolbar';
 import { useListParams } from '~/hooks/use-list-params';
+import { useSortParams } from '~/hooks/use-sort-params';
 import { SERVICE_COLUMN_LABELS, useServicesTable } from '~/hooks/use-services-table';
 import { useStoredState } from '~/hooks/use-stored-state';
 import { serviceQueries } from '~/queries/services';
 import { traceQueries } from '~/queries/traces';
 import { readServiceRange, SERVICE_RANGES } from '~/utils/services';
 
-const COLUMNS_KEY = 'daroyan.services.columns';
+const COLUMNS_KEY = 'daroyan.services.list-columns';
 
 type ServicesView = 'list' | 'map';
 
@@ -38,6 +39,10 @@ export default function ServicesPage() {
   const view = VIEWS.find((item) => item.value === searchParams.get('view'))?.value ?? 'list';
 
   const [hiddenColumns, setHiddenColumns] = useStoredState<ColumnVisibilityState>(COLUMNS_KEY, {});
+  const { sorting, onSortingChange } = useSortParams({
+    sorts: { service: 'asc', requests: 'desc', errors: 'desc', p50: 'desc', p95: 'desc', p99: 'desc', lastSeen: 'desc' },
+    defaultSort: 'requests',
+  });
 
   const { data: status } = useQuery(traceQueries.status());
   const { data: services, isLoading } = useQuery(serviceQueries.list(range.ms));
@@ -47,7 +52,14 @@ export default function ServicesPage() {
   const shownEdges = (edges ?? []).filter(
     (edge) => edge.caller.toLowerCase().includes(text) || edge.callee.toLowerCase().includes(text)
   );
-  const table = useServicesTable({ services: shown, rangeMs: range.ms, range: rangeParam, columnVisibility: hiddenColumns });
+  const table = useServicesTable({
+    services: shown,
+    rangeMs: range.ms,
+    range: rangeParam,
+    columnVisibility: hiddenColumns,
+    sorting,
+    onSortingChange,
+  });
 
   if (status && !status.last_span_at) {
     return (
@@ -96,7 +108,7 @@ export default function ServicesPage() {
         />
         {view === 'list' ? (
           <>
-            <DataTable table={table} label="Services" size="sm" isLoading={isLoading} />
+            <DataTable table={table} label="Services" size="lg" isLoading={isLoading} />
             {services && shown.length === 0 && <NoResults title="No services found" onReset={reset} />}
           </>
         ) : (
