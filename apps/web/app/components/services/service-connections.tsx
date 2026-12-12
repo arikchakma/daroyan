@@ -42,28 +42,26 @@ function ConnectionGroup(props: ConnectionGroupProps) {
   const hidden = items.length - VISIBLE_ITEMS;
 
   return (
-    <div data-side={side} className="rounded-2xl border border-border-ring bg-surface-canvas p-1">
-      <div className="overflow-hidden rounded-xl border border-border-ring bg-surface-default shadow-card">
-        <button
-          type="button"
-          data-anchor
-          onClick={() => setIsOpen(!isOpen)}
-          className="flex h-11 w-full items-center gap-2 px-3.5 text-left outline-none focus-visible:bg-surface-row-hover"
+    <div data-side={side} className="overflow-hidden rounded-2xl border border-border-ring bg-surface-default shadow-card">
+      <button
+        type="button"
+        data-anchor
+        onClick={() => setIsOpen(!isOpen)}
+        className="flex h-11 w-full items-center gap-2 px-3.5 text-left outline-none focus-visible:bg-surface-row-hover"
+      >
+        <span className="text-body font-medium text-text-primary">{title}</span>
+        <span
+          className={cn(
+            'flex h-5 min-w-5 items-center justify-center rounded-xs px-1.5 text-caption tabular-nums',
+            items.length > 0 ? 'bg-button-primary text-text-on-primary' : 'bg-surface-fill text-text-secondary'
+          )}
         >
-          <span className="text-body font-medium text-text-primary">{title}</span>
-          <span
-            className={cn(
-              'flex h-5 min-w-5 items-center justify-center rounded-xs px-1.5 text-caption tabular-nums',
-              items.length > 0 ? 'bg-button-primary text-text-on-primary' : 'bg-surface-fill text-text-secondary'
-            )}
-          >
-            {items.length}
-          </span>
-          <Icon name={isOpen ? 'chevron-up' : 'chevron-down'} className="ml-auto size-4 text-icon-secondary" />
-        </button>
-      </div>
+          {items.length}
+        </span>
+        <Icon name={isOpen ? 'chevron-up' : 'chevron-down'} className="ml-auto size-4 text-icon-secondary" />
+      </button>
       {isOpen && (
-        <div className="flex flex-col px-2.5 pt-1.5 pb-1">
+        <div className="flex flex-col border-t border-border-row px-2.5 py-1.5">
           {items.length === 0 && <p className="py-1.5 text-body text-text-tertiary">{empty}</p>}
           {items.slice(0, VISIBLE_ITEMS).map((item) => {
             const content = (
@@ -204,35 +202,38 @@ export function ServiceConnections(props: ServiceConnectionsProps) {
   const isHigh = isErrorRateHigh(service.errors, service.requests);
 
   return (
-    <div
-      ref={rootRef}
-      className="relative grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_3.5rem_minmax(0,1.15fr)_3.5rem_minmax(0,1fr)] lg:gap-0"
-    >
-      <svg className="pointer-events-none absolute inset-0 size-full overflow-visible" aria-hidden="true">
-        <defs>
-          <marker id="connection-arrow" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-            <path d="M 0 0.5 L 7 4 L 0 7.5 Z" className="fill-text-tertiary" />
-          </marker>
-        </defs>
-        {wires.map((wire) => (
-          <path
-            key={wire.key}
-            d={wire.d}
-            fill="none"
-            strokeWidth="1.5"
-            markerEnd="url(#connection-arrow)"
-            className="stroke-text-tertiary"
-          />
-        ))}
-      </svg>
+    <div className="rounded-2xl border border-border-ring bg-surface-canvas p-3 lg:p-6">
+      <div
+        ref={rootRef}
+        className="relative grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_3.5rem_minmax(0,1.15fr)_3.5rem_minmax(0,1fr)] lg:gap-0"
+      >
+        <svg className="pointer-events-none absolute inset-0 size-full overflow-visible" aria-hidden="true">
+          <defs>
+            <marker id="connection-arrow" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M 0 0.5 L 7 4 L 0 7.5 Z" className="fill-text-tertiary" />
+            </marker>
+          </defs>
+          {wires.map((wire) => (
+            <path
+              key={wire.key}
+              d={wire.d}
+              fill="none"
+              strokeWidth="1.5"
+              markerEnd="url(#connection-arrow)"
+              className="stroke-text-tertiary"
+            />
+          ))}
+        </svg>
 
-      <div className="flex flex-col gap-4">
-        <ConnectionGroup title="Endpoints" side="in" items={endpoints} rangeMs={rangeMs} empty="No server spans in this range." />
-        <ConnectionGroup title="Callers" side="in" items={callers} rangeMs={rangeMs} empty="No services call this one." />
-      </div>
+        <div className="flex flex-col gap-4">
+          <ConnectionGroup title="Endpoints" side="in" items={endpoints} rangeMs={rangeMs} empty="No server spans in this range." />
+          <ConnectionGroup title="Callers" side="in" items={callers} rangeMs={rangeMs} empty="No services call this one." />
+        </div>
 
-      <div data-side="center" className="relative rounded-2xl border border-border-ring bg-surface-canvas p-1 lg:col-start-3">
-        <div className="overflow-hidden rounded-xl border border-border-ring bg-surface-default shadow-card">
+        <div
+          data-side="center"
+          className="relative overflow-hidden rounded-2xl border border-border-ring bg-surface-default shadow-card lg:col-start-3"
+        >
           <div data-anchor className="flex h-11 items-center gap-2 border-b border-border-row px-3.5">
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: getServiceColor(service.service) }} />
             <span className="min-w-0 flex-1 truncate text-body font-medium text-text-primary">{service.service}</span>
@@ -255,12 +256,12 @@ export function ServiceConnections(props: ServiceConnectionsProps) {
             <StatRow label="p95 Latency">{formatMicros(service.p95_us)}</StatRow>
           </div>
         </div>
-      </div>
 
-      <div className="flex flex-col gap-4 lg:col-start-5">
-        <ConnectionGroup title="Services" side="out" items={services} rangeMs={rangeMs} empty="Calls no other services." />
-        <ConnectionGroup title="Databases" side="out" items={databases} rangeMs={rangeMs} empty="No database spans in this range." />
-        <ConnectionGroup title="External" side="out" items={externals} rangeMs={rangeMs} empty="No calls to outside hosts." />
+        <div className="flex flex-col gap-4 lg:col-start-5">
+          <ConnectionGroup title="Services" side="out" items={services} rangeMs={rangeMs} empty="Calls no other services." />
+          <ConnectionGroup title="Databases" side="out" items={databases} rangeMs={rangeMs} empty="No database spans in this range." />
+          <ConnectionGroup title="External" side="out" items={externals} rangeMs={rangeMs} empty="No calls to outside hosts." />
+        </div>
       </div>
     </div>
   );

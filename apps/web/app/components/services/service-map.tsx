@@ -60,7 +60,7 @@ function MapCard(props: MapCardProps) {
     ? `${formatRate(node.requests, rangeMs)} · ${formatErrorPercent(node.errors, node.requests)}`
     : getNodeKindLabel(node.kind);
   const content = (
-    <span className="flex h-full flex-col justify-center gap-0.5 rounded-lg border border-border-ring bg-surface-default px-3 shadow-card">
+    <span className="flex h-full flex-col justify-center gap-0.5 px-3">
       <span className="flex min-w-0 items-center gap-2">
         {isService ? (
           <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: getServiceColor(node.name) }} />
@@ -80,7 +80,7 @@ function MapCard(props: MapCardProps) {
     </span>
   );
   const className = cn(
-    'absolute rounded-xl border border-border-ring bg-surface-canvas p-0.75 transition-opacity',
+    'absolute rounded-xl border border-border-ring bg-surface-default shadow-card transition-opacity',
     isDimmed && 'opacity-40'
   );
   const style = { left: getX(node.column), top: getY(node.row), width: NODE_WIDTH, height: NODE_HEIGHT };
