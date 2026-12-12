@@ -21,7 +21,7 @@ import {
   isErrorRateHigh,
 } from '~/utils/services';
 import type { Service } from '~/utils/services';
-import { formatMicros, getServiceColor } from '~/utils/traces';
+import { formatMicros } from '~/utils/traces';
 
 type ServiceRow = Service & { id: string };
 
@@ -57,15 +57,12 @@ export function useServicesTable(options: UseServicesTableOptions) {
           sortFn: 'text',
           sortDescFirst: false,
           cell: ({ row }) => (
-            <span className="flex min-w-0 items-center gap-2.5">
-              <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: getServiceColor(row.original.service) }} />
-              <Link
-                to={getServiceLink(row.original.service, range)}
-                className="truncate font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
-              >
-                {row.original.service}
-              </Link>
-            </span>
+            <Link
+              to={getServiceLink(row.original.service, range)}
+              className="block truncate font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
+            >
+              {row.original.service}
+            </Link>
           ),
         }),
         helper.accessor((service) => getServiceStatus(service), {
