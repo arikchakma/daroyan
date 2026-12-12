@@ -100,7 +100,7 @@ export default function ServicesPage() {
             {services && shown.length === 0 && <NoResults title="No services found" onReset={reset} />}
           </>
         ) : (
-          <div className="rounded-2xl border border-border-ring bg-surface-page">
+          <div className="rounded-2xl border border-border-ring bg-surface-canvas">
             {edges && <ServiceMap services={shown} edges={shownEdges} rangeMs={range.ms} range={rangeParam} />}
           </div>
         )}

@@ -78,14 +78,13 @@ export function getNodeKindLabel(kind: NodeKind) {
   return 'Service';
 }
 
-export function getElbowPath(x1: number, y1: number, x2: number, y2: number) {
+export function getElbowPath(x1: number, y1: number, x2: number, y2: number, mid = (x1 + x2) / 2) {
   if (Math.abs(y2 - y1) < 1) {
     return `M ${x1} ${y1} H ${x2}`;
   }
 
-  const mid = (x1 + x2) / 2;
   const direction = Math.sign(y2 - y1);
-  const radius = Math.min(10, Math.abs(y2 - y1) / 2, Math.abs(x2 - x1) / 2);
+  const radius = Math.min(10, Math.abs(y2 - y1) / 2, mid - x1, x2 - mid);
   return [
     `M ${x1} ${y1}`,
     `H ${mid - radius}`,
@@ -180,25 +179,42 @@ export function getMapLayout(services: Service[], edges: ServiceEdge[]): MapLayo
   }
   const links = [...calls, ...uses];
 
-  const sorted = [...nodes.values()].sort(
-    (a, b) =>
-      (depth.get(a.id) ?? 0) - (depth.get(b.id) ?? 0) ||
-      getKindOrder(a.kind) - getKindOrder(b.kind) ||
-      a.name.localeCompare(b.name)
-  );
-  const usedColumns = [...new Set(sorted.map((node) => depth.get(node.id) ?? 0))];
-  const rowsByColumn = new Map<number, number>();
-  const placed = sorted.map((node) => {
-    const column = usedColumns.indexOf(depth.get(node.id) ?? 0);
-    const row = rowsByColumn.get(column) ?? 0;
-    rowsByColumn.set(column, row + 1);
-    return { ...node, column, row };
+  const usedColumns = [...new Set([...depth.values()])].sort((a, b) => a - b);
+  const parents = new Map<string, string[]>();
+  for (const link of links) {
+    parents.set(link.to, [...(parents.get(link.to) ?? []), link.from]);
+  }
+
+  const rows = new Map<string, number>();
+  const getTarget = (id: string) => {
+    const above = (parents.get(id) ?? []).map((parent) => rows.get(parent)).filter((row) => row !== undefined);
+    return above.length > 0 ? above.reduce((sum, row) => sum + row, 0) / above.length : 0;
+  };
+
+  const placed: MapNode[] = [];
+  usedColumns.forEach((level, column) => {
+    const members = [...nodes.values()]
+      .filter((node) => depth.get(node.id) === level)
+      .sort(
+        (a, b) =>
+          getTarget(a.id) - getTarget(b.id) ||
+          getKindOrder(a.kind) - getKindOrder(b.kind) ||
+          a.name.localeCompare(b.name)
+      );
+
+    let next = 0;
+    for (const node of members) {
+      const row = Math.max(next, Math.round(getTarget(node.id)));
+      rows.set(node.id, row);
+      placed.push({ ...node, column, row });
+      next = row + 1;
+    }
   });
 
   return {
     nodes: placed,
     edges: links,
     columns: usedColumns.length,
-    rows: Math.max(0, ...rowsByColumn.values()),
+    rows: Math.max(0, ...placed.map((node) => node.row + 1)),
   };
 }
