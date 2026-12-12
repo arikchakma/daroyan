@@ -209,8 +209,24 @@ export function ServiceConnections(props: ServiceConnectionsProps) {
       >
         <svg className="pointer-events-none absolute inset-0 size-full overflow-visible" aria-hidden="true">
           <defs>
-            <marker id="connection-arrow" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-              <path d="M 0 0.5 L 7 4 L 0 7.5 Z" className="fill-text-tertiary" />
+            <marker
+              id="connection-arrow"
+              viewBox="0 0 10 10"
+              refX="9"
+              refY="5"
+              markerWidth="10"
+              markerHeight="10"
+              markerUnits="userSpaceOnUse"
+              orient="auto"
+            >
+              <path
+                d="M 4 1 L 8.5 5 L 4 9"
+                fill="none"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="stroke-text-tertiary"
+              />
             </marker>
           </defs>
           {wires.map((wire) => (
