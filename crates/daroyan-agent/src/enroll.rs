@@ -68,12 +68,9 @@ async fn enroll_server(
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("daroyan-agent/", env!("CARGO_PKG_VERSION")))
         .build()?;
-    let mut request = client.post(format!("{}/v1/agent/enroll", api.url));
-    for (name, value) in api.headers.iter() {
-        request = request.header(name, value);
-    }
-
-    let response = request
+    let response = client
+        .post(format!("{}/v1/agent/enroll", api.url))
+        .headers(api.headers.clone())
         .bearer_auth(install_token)
         .json(&EnrollRequest { host: host.clone() })
         .send()

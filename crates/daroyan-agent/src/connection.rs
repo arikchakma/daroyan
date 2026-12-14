@@ -16,11 +16,12 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderMap;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use crate::command::{HeldProcesses, run_command};
-use crate::config::{ApiHeaders, Config};
+use crate::config::Config;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -192,12 +193,10 @@ pub async fn run_connection(
 async fn connect(
     url: &str,
     token: &str,
-    headers: &ApiHeaders,
+    headers: &HeaderMap,
 ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>> {
     let mut request = url.into_client_request()?;
-    for (name, value) in headers.iter() {
-        request.headers_mut().insert(name, value.clone());
-    }
+    request.headers_mut().extend(headers.clone());
 
     request
         .headers_mut()

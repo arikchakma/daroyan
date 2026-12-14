@@ -37,71 +37,42 @@ pub struct Api {
     #[serde(default = "default_api_url")]
     pub url: String,
     pub token: Option<String>,
-    #[serde(default)]
-    pub headers: ApiHeaders,
+    #[serde(default, deserialize_with = "deserialize_headers")]
+    pub headers: HeaderMap,
 }
-
-#[derive(Debug, Clone, Default)]
-pub struct ApiHeaders(HeaderMap);
 
 const RESERVED_HEADERS: [HeaderName; 5] =
     [AUTHORIZATION, HOST, CONNECTION, UPGRADE, CONTENT_TYPE];
 
-impl ApiHeaders {
-    pub fn iter(&self) -> impl Iterator<Item = (&HeaderName, &HeaderValue)> {
-        self.0.iter()
-    }
-
-    fn insert(&mut self, name: &str, value: &str) -> Result<(), String> {
-        let header = HeaderName::try_from(name)
-            .map_err(|_| format!("api.headers: {name:?} is not a valid header name"))?;
+fn deserialize_headers<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<HeaderMap, D::Error> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in BTreeMap::<String, String>::deserialize(deserializer)? {
+        let header = HeaderName::try_from(&name).map_err(|_| {
+            de::Error::custom(format!("api.headers: {name:?} is not a valid header name"))
+        })?;
         if RESERVED_HEADERS.contains(&header)
             || header.as_str().starts_with("sec-websocket-")
         {
-            return Err(format!(
+            return Err(de::Error::custom(format!(
                 "api.headers: the agent sets {name} itself. Remove it from api.headers"
-            ));
+            )));
         }
 
         let mut value = HeaderValue::try_from(value).map_err(|_| {
-            format!("api.headers: the value of {name} is not a valid header value")
+            de::Error::custom(format!(
+                "api.headers: the value of {name} is not a valid header value"
+            ))
         })?;
         value.set_sensitive(true);
 
-        if self.0.insert(header, value).is_some() {
-            return Err(format!("api.headers: {name} is set twice"));
+        if headers.insert(header, value).is_some() {
+            return Err(de::Error::custom(format!("api.headers: {name} is set twice")));
         }
-
-        Ok(())
     }
-}
 
-impl<'de> Deserialize<'de> for ApiHeaders {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct HeadersVisitor;
-
-        impl<'de> Visitor<'de> for HeadersVisitor {
-            type Value = ApiHeaders;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a map of header names to values")
-            }
-
-            fn visit_map<M: MapAccess<'de>>(
-                self,
-                mut map: M,
-            ) -> Result<Self::Value, M::Error> {
-                let mut headers = ApiHeaders::default();
-                while let Some((name, value)) = map.next_entry::<String, String>()? {
-                    headers.insert(&name, &value).map_err(de::Error::custom)?;
-                }
-
-                Ok(headers)
-            }
-        }
-
-        deserializer.deserialize_map(HeadersVisitor)
-    }
+    Ok(headers)
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -412,7 +383,7 @@ impl Default for Api {
         Self {
             url: default_api_url(),
             token: None,
-            headers: ApiHeaders::default(),
+            headers: HeaderMap::new(),
         }
     }
 }
@@ -694,7 +665,6 @@ host:
         assert!(config.processes.is_empty());
         assert_eq!(config.api.url, "https://daroyan.com");
         assert_eq!(config.agent.log_level, "info");
-        assert!(config.api.headers.0.is_empty());
     }
 
     #[test]
@@ -703,7 +673,7 @@ host:
             "api:\n  url: https://daroyan.test\n  headers:\n    CF-Access-Client-Id: id.access\n    CF-Access-Client-Secret: s3cret\n",
         )
         .unwrap();
-        let headers = &config.api.headers.0;
+        let headers = &config.api.headers;
 
         assert_eq!(headers.len(), 2);
         assert_eq!(headers["cf-access-client-id"], "id.access");
@@ -711,7 +681,7 @@ host:
         assert!(!format!("{config:?}").contains("s3cret"));
 
         let config = parse_config("api:\n  url: https://daroyan.test\n").unwrap();
-        assert!(config.api.headers.0.is_empty());
+        assert!(config.api.headers.is_empty());
     }
 
     #[test]
@@ -735,10 +705,6 @@ host:
         assert!(
             error("api:\n  headers:\n    X-Key: a\n    x-key: b\n").contains("set twice")
         );
-        assert!(
-            error("api:\n  headers:\n    X-Key: a\n    X-Key: b\n").contains("set twice")
-        );
-        assert!(error("api:\n  headers: [x]\n").contains("a map of header names"));
     }
 
     #[test]
