@@ -4,7 +4,7 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use daroyan_protocol::enroll::{EnrollRequest, EnrollResponse};
 use daroyan_protocol::host::Host;
 use serde::{Deserialize, Serialize};
@@ -65,6 +65,7 @@ async fn enroll_server(
 ) -> Result<EnrollResponse> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("daroyan-agent/", env!("CARGO_PKG_VERSION")))
         .build()?;
     let mut request = client.post(format!("{}/v1/agent/enroll", api.url));
@@ -72,55 +73,73 @@ async fn enroll_server(
         request = request.header(name, value);
     }
 
-    Ok(request
+    let response = request
         .bearer_auth(install_token)
         .json(&EnrollRequest { host: host.clone() })
         .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?)
+        .await?;
+    if response.status().is_redirection() {
+        bail!(
+            "the API answered with a redirect ({}). Check api.url, and api.headers if the API is behind an access proxy",
+            response.status()
+        );
+    }
+
+    Ok(response.error_for_status()?.json().await?)
 }
 
 #[cfg(test)]
 mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+    use tokio::task::JoinHandle;
 
     use super::*;
     use crate::collect::Collector;
     use crate::collect::host::collect_host;
     use crate::config::parse_config;
 
-    #[tokio::test]
-    async fn sends_the_api_headers_on_enroll() {
+    async fn serve_once(response: String) -> (String, JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let api = tokio::spawn(async move {
             let (mut tcp, _) = listener.accept().await.unwrap();
             let mut request = Vec::new();
             let mut buffer = [0; 4096];
-            while !String::from_utf8_lossy(&request).contains("\r\n\r\n") {
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
                 let read = tcp.read(&mut buffer).await.unwrap();
+                assert_ne!(read, 0, "the agent closed the connection early");
                 request.extend_from_slice(&buffer[..read]);
             }
 
-            let body = r#"{"server_id":"s1","token":"dy_server_x"}"#;
-            let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
             tcp.write_all(response.as_bytes()).await.unwrap();
             String::from_utf8_lossy(&request).to_lowercase()
         });
 
+        (url, api)
+    }
+
+    async fn enroll(url: &str) -> Result<EnrollResponse> {
         let config = parse_config(&format!(
             "api:\n  url: {url}\n  headers:\n    CF-Access-Client-Id: id.access\n    CF-Access-Client-Secret: s3cret\n"
         ))
         .unwrap();
         let collector = Collector::new();
         let host = collect_host(&config.server, &collector.system, &collector.networks);
-        let response = enroll_server(&config.api, "dy_agent_x", &host).await.unwrap();
+
+        enroll_server(&config.api, "dy_agent_x", &host).await
+    }
+
+    #[tokio::test]
+    async fn sends_the_api_headers_on_enroll() {
+        let body = r#"{"server_id":"s1","token":"dy_server_x"}"#;
+        let (url, api) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+
+        let response = enroll(&url).await.unwrap();
         let request = api.await.unwrap();
 
         assert_eq!(response.server_id, "s1");
@@ -128,5 +147,20 @@ mod tests {
         assert!(request.contains("\r\nauthorization: bearer dy_agent_x\r\n"));
         assert!(request.contains("\r\ncf-access-client-id: id.access\r\n"));
         assert!(request.contains("\r\ncf-access-client-secret: s3cret\r\n"));
+    }
+
+    #[tokio::test]
+    async fn does_not_follow_redirects_on_enroll() {
+        let (url, api) = serve_once(
+            "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:9/login\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                .to_string(),
+        )
+        .await;
+
+        let error = format!("{:#}", enroll(&url).await.unwrap_err());
+        api.await.unwrap();
+
+        assert!(error.contains("redirect (302 Found)"), "{error}");
+        assert!(!error.contains("s3cret"));
     }
 }

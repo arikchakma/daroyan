@@ -198,6 +198,7 @@ async fn connect(
     for (name, value) in headers.iter() {
         request.headers_mut().insert(name, value.clone());
     }
+
     request
         .headers_mut()
         .insert(AUTHORIZATION, format!("Bearer {token}").parse()?);

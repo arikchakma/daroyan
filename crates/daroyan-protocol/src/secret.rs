@@ -193,6 +193,22 @@ fn mask_url(word: &str) -> Option<String> {
     })
 }
 
+fn is_env_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn strip_env_names(word: &str) -> &str {
+    let mut rest = word;
+    while let Some((name, value)) = rest.split_once('=')
+        && is_env_name(name)
+    {
+        rest = value;
+    }
+
+    rest
+}
+
 fn mask_assignment(word: &str) -> Option<String> {
     let (name, value) = word.split_once('=')?;
     if value.is_empty() {
@@ -245,8 +261,19 @@ impl Masker {
             return Some(masked);
         }
         if word.contains('=') {
-            return mask_assignment(word);
+            if let Some(masked) = mask_assignment(word) {
+                return Some(masked);
+            }
+
+            let header = strip_env_names(word);
+            let prefix = &word[..word.len() - header.len()];
+            return self.mask_header(header).map(|masked| format!("{prefix}{masked}"));
         }
+
+        self.mask_header(word).or_else(|| self.mask_program_flag(word))
+    }
+
+    fn mask_header(&mut self, word: &str) -> Option<String> {
         if let Some(name) = word.strip_suffix(':') {
             self.pending = if is_one_of(name, &AUTH_HEADERS) {
                 Pending::Header
@@ -269,6 +296,10 @@ impl Masker {
             }
         }
 
+        None
+    }
+
+    fn mask_program_flag(&mut self, word: &str) -> Option<String> {
         let program = self.program?;
         if let Some(flag) = program.attached_flag()
             && word.len() > flag.len()
@@ -356,6 +387,18 @@ mod tests {
             (
                 "/usr/bin/curl -H CF-Access-Client-Id: id.access -H CF-Access-Client-Secret: s3cret https://a.test",
                 "/usr/bin/curl -H CF-Access-Client-Id: id.access -H CF-Access-Client-Secret: [REDACTED] https://a.test",
+            ),
+            (
+                "ENV=DAROYAN_TOKEN=dy_agent_x DAROYAN_HEADERS=CF-Access-Client-Secret: 3f1c9a7e2b8d4f6a, CF-Access-Client-Id: id.access ; COMMAND=/bin/sh",
+                "ENV=DAROYAN_TOKEN=[REDACTED] DAROYAN_HEADERS=CF-Access-Client-Secret: [REDACTED] CF-Access-Client-Id: id.access ; COMMAND=/bin/sh",
+            ),
+            (
+                "ENV=DAROYAN_HEADERS=CF-Access-Client-Id: id.access, CF-Access-Client-Secret: 3f1c9a7e2b8d4f6a ; COMMAND=/bin/sh",
+                "ENV=DAROYAN_HEADERS=CF-Access-Client-Id: id.access, CF-Access-Client-Secret: [REDACTED] ; COMMAND=/bin/sh",
+            ),
+            (
+                "DAROYAN_HEADERS=X-Api-Key:Zx9kQ2mP7vL4nR8tW1yB= sh",
+                "DAROYAN_HEADERS=X-Api-Key:[REDACTED] sh",
             ),
             (
                 "/usr/bin/curl -u admin:hunter2 https://a.test",

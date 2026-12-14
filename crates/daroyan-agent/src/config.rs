@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{
+    AUTHORIZATION, CONNECTION, CONTENT_TYPE, HOST, HeaderMap, HeaderName, HeaderValue,
+    UPGRADE,
+};
 use serde::de::{self, MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer};
 
@@ -38,45 +41,66 @@ pub struct Api {
     pub headers: ApiHeaders,
 }
 
-#[derive(Deserialize, Debug, Clone, Default)]
-#[serde(try_from = "BTreeMap<String, String>")]
+#[derive(Debug, Clone, Default)]
 pub struct ApiHeaders(HeaderMap);
 
-const RESERVED_HEADERS: [&str; 5] =
-    ["authorization", "host", "connection", "upgrade", "content-type"];
+const RESERVED_HEADERS: [HeaderName; 5] =
+    [AUTHORIZATION, HOST, CONNECTION, UPGRADE, CONTENT_TYPE];
 
 impl ApiHeaders {
     pub fn iter(&self) -> impl Iterator<Item = (&HeaderName, &HeaderValue)> {
         self.0.iter()
     }
+
+    fn insert(&mut self, name: &str, value: &str) -> Result<(), String> {
+        let header = HeaderName::try_from(name)
+            .map_err(|_| format!("api.headers: {name:?} is not a valid header name"))?;
+        if RESERVED_HEADERS.contains(&header)
+            || header.as_str().starts_with("sec-websocket-")
+        {
+            return Err(format!(
+                "api.headers: the agent sets {name} itself. Remove it from api.headers"
+            ));
+        }
+
+        let mut value = HeaderValue::try_from(value).map_err(|_| {
+            format!("api.headers: the value of {name} is not a valid header value")
+        })?;
+        value.set_sensitive(true);
+
+        if self.0.insert(header, value).is_some() {
+            return Err(format!("api.headers: {name} is set twice"));
+        }
+
+        Ok(())
+    }
 }
 
-impl TryFrom<BTreeMap<String, String>> for ApiHeaders {
-    type Error = String;
+impl<'de> Deserialize<'de> for ApiHeaders {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct HeadersVisitor;
 
-    fn try_from(raw: BTreeMap<String, String>) -> Result<Self, Self::Error> {
-        let mut headers = HeaderMap::new();
-        for (name, value) in raw {
-            let header = HeaderName::try_from(name.as_str()).map_err(|_| {
-                format!("api.headers: {name:?} is not a valid header name")
-            })?;
-            let lower = header.as_str();
-            if RESERVED_HEADERS.contains(&lower) || lower.starts_with("sec-websocket-") {
-                return Err(format!(
-                    "api.headers: the agent sets {name} itself. Remove it from api.headers"
-                ));
+        impl<'de> Visitor<'de> for HeadersVisitor {
+            type Value = ApiHeaders;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a map of header names to values")
             }
 
-            let mut value = HeaderValue::try_from(value).map_err(|_| {
-                format!("api.headers: the value of {name} is not a valid header value")
-            })?;
-            value.set_sensitive(true);
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Self::Value, M::Error> {
+                let mut headers = ApiHeaders::default();
+                while let Some((name, value)) = map.next_entry::<String, String>()? {
+                    headers.insert(&name, &value).map_err(de::Error::custom)?;
+                }
 
-            if headers.insert(header, value).is_some() {
-                return Err(format!("api.headers: {name} is set twice"));
+                Ok(headers)
             }
         }
-        Ok(Self(headers))
+
+        deserializer.deserialize_map(HeadersVisitor)
     }
 }
 
@@ -670,6 +694,7 @@ host:
         assert!(config.processes.is_empty());
         assert_eq!(config.api.url, "https://daroyan.com");
         assert_eq!(config.agent.log_level, "info");
+        assert!(config.api.headers.0.is_empty());
     }
 
     #[test]
@@ -678,30 +703,15 @@ host:
             "api:\n  url: https://daroyan.test\n  headers:\n    CF-Access-Client-Id: id.access\n    CF-Access-Client-Secret: s3cret\n",
         )
         .unwrap();
-        let headers: Vec<(String, String)> = config
-            .api
-            .headers
-            .iter()
-            .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_string()))
-            .collect();
+        let headers = &config.api.headers.0;
 
-        assert_eq!(
-            headers,
-            [
-                ("cf-access-client-id".to_string(), "id.access".to_string()),
-                ("cf-access-client-secret".to_string(), "s3cret".to_string()),
-            ]
-        );
+        assert_eq!(headers.len(), 2);
+        assert_eq!(headers["cf-access-client-id"], "id.access");
+        assert_eq!(headers["cf-access-client-secret"], "s3cret");
         assert!(!format!("{config:?}").contains("s3cret"));
-        assert_eq!(
-            parse_config("api:\n  url: https://daroyan.test\n")
-                .unwrap()
-                .api
-                .headers
-                .iter()
-                .count(),
-            0
-        );
+
+        let config = parse_config("api:\n  url: https://daroyan.test\n").unwrap();
+        assert!(config.api.headers.0.is_empty());
     }
 
     #[test]
@@ -725,6 +735,10 @@ host:
         assert!(
             error("api:\n  headers:\n    X-Key: a\n    x-key: b\n").contains("set twice")
         );
+        assert!(
+            error("api:\n  headers:\n    X-Key: a\n    X-Key: b\n").contains("set twice")
+        );
+        assert!(error("api:\n  headers: [x]\n").contains("a map of header names"));
     }
 
     #[test]

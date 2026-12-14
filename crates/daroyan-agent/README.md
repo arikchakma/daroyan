@@ -88,7 +88,7 @@ Each process entry has exactly one source. The source decides how the agent find
 | --- | --- | --- |
 | `api.url` | `https://daroyan.com` | The API |
 | `api.token` | `DAROYAN_TOKEN` | The install token. The agent uses it only once, to enroll |
-| `api.headers` | none | Extra headers for every request to the API, for example a Cloudflare Access service token. Names and values must be valid HTTP headers. The agent sets `Authorization`, `Host`, `Connection`, `Upgrade`, `Content-Type` and `Sec-WebSocket-*` itself, so these are an error here |
+| `api.headers` | none | Extra headers for every request to the API, for example a Cloudflare Access service token. Names and values must be valid HTTP headers. The agent sets `Authorization`, `Host`, `Connection`, `Upgrade`, `Content-Type` and `Sec-WebSocket-*` itself, so you cannot set them here. Each name can appear only once. The agent stops with an error if a header is not valid |
 | `server.name` | hostname | The name in the dashboard when the server enrolls. Later changes are ignored; rename the server in the dashboard |
 | `server.labels` | `[]` | Labels in the dashboard |
 | `processes[].name` | the source value | The label in the dashboard. Names must be unique. Required for `compose` and `labels` |

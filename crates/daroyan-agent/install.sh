@@ -42,6 +42,7 @@ HEADERS_YAML=""
 if [ -n "$HEADERS" ]; then
   HEADERS_YAML="
   headers:"
+  seen=" "
   set -f
   old_ifs="$IFS"
   case "$HEADERS" in
@@ -65,6 +66,17 @@ if [ -n "$HEADERS" ]; then
       echo "DAROYAN_HEADERS: \"$name\" is not a valid header name." >&2
       exit 1
     fi
+    lower="$(printf '%s' "$name" | tr 'A-Z' 'a-z')"
+    case "$lower" in
+      authorization | host | connection | upgrade | content-type | sec-websocket-*)
+        echo "DAROYAN_HEADERS: the agent sets $name itself. Remove it from DAROYAN_HEADERS." >&2
+        exit 1
+        ;;
+    esac
+    case "$seen" in
+      *" $lower "*) echo "DAROYAN_HEADERS: $name is set twice." >&2; exit 1 ;;
+    esac
+    seen="$seen $lower "
     if [ "$(printf '%s' "$value" | tr -d '\000-\010\012-\037\177')" != "$value" ]; then
       echo "DAROYAN_HEADERS: the value of $name is not a valid header value." >&2
       exit 1
