@@ -354,6 +354,10 @@ mod tests {
                 "/usr/bin/curl -H x-api-key:[REDACTED] https://api.test",
             ),
             (
+                "/usr/bin/curl -H CF-Access-Client-Id: id.access -H CF-Access-Client-Secret: s3cret https://a.test",
+                "/usr/bin/curl -H CF-Access-Client-Id: id.access -H CF-Access-Client-Secret: [REDACTED] https://a.test",
+            ),
+            (
                 "/usr/bin/curl -u admin:hunter2 https://a.test",
                 "/usr/bin/curl -u [REDACTED] https://a.test",
             ),

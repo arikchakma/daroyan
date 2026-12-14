@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::de::{self, MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer};
 
@@ -33,6 +34,50 @@ pub struct Api {
     #[serde(default = "default_api_url")]
     pub url: String,
     pub token: Option<String>,
+    #[serde(default)]
+    pub headers: ApiHeaders,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(try_from = "BTreeMap<String, String>")]
+pub struct ApiHeaders(HeaderMap);
+
+const RESERVED_HEADERS: [&str; 5] =
+    ["authorization", "host", "connection", "upgrade", "content-type"];
+
+impl ApiHeaders {
+    pub fn iter(&self) -> impl Iterator<Item = (&HeaderName, &HeaderValue)> {
+        self.0.iter()
+    }
+}
+
+impl TryFrom<BTreeMap<String, String>> for ApiHeaders {
+    type Error = String;
+
+    fn try_from(raw: BTreeMap<String, String>) -> Result<Self, Self::Error> {
+        let mut headers = HeaderMap::new();
+        for (name, value) in raw {
+            let header = HeaderName::try_from(name.as_str()).map_err(|_| {
+                format!("api.headers: {name:?} is not a valid header name")
+            })?;
+            let lower = header.as_str();
+            if RESERVED_HEADERS.contains(&lower) || lower.starts_with("sec-websocket-") {
+                return Err(format!(
+                    "api.headers: the agent sets {name} itself. Remove it from api.headers"
+                ));
+            }
+
+            let mut value = HeaderValue::try_from(value).map_err(|_| {
+                format!("api.headers: the value of {name} is not a valid header value")
+            })?;
+            value.set_sensitive(true);
+
+            if headers.insert(header, value).is_some() {
+                return Err(format!("api.headers: {name} is set twice"));
+            }
+        }
+        Ok(Self(headers))
+    }
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -340,7 +385,11 @@ impl TryFrom<RawProcessCheck> for ProcessCheck {
 
 impl Default for Api {
     fn default() -> Self {
-        Self { url: default_api_url(), token: None }
+        Self {
+            url: default_api_url(),
+            token: None,
+            headers: ApiHeaders::default(),
+        }
     }
 }
 
@@ -621,6 +670,61 @@ host:
         assert!(config.processes.is_empty());
         assert_eq!(config.api.url, "https://daroyan.com");
         assert_eq!(config.agent.log_level, "info");
+    }
+
+    #[test]
+    fn reads_api_headers() {
+        let config = parse_config(
+            "api:\n  url: https://daroyan.test\n  headers:\n    CF-Access-Client-Id: id.access\n    CF-Access-Client-Secret: s3cret\n",
+        )
+        .unwrap();
+        let headers: Vec<(String, String)> = config
+            .api
+            .headers
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_string()))
+            .collect();
+
+        assert_eq!(
+            headers,
+            [
+                ("cf-access-client-id".to_string(), "id.access".to_string()),
+                ("cf-access-client-secret".to_string(), "s3cret".to_string()),
+            ]
+        );
+        assert!(!format!("{config:?}").contains("s3cret"));
+        assert_eq!(
+            parse_config("api:\n  url: https://daroyan.test\n")
+                .unwrap()
+                .api
+                .headers
+                .iter()
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_api_headers() {
+        let error = |text: &str| format!("{:#}", parse_config(text).unwrap_err());
+
+        assert!(
+            error("api:\n  headers:\n    \"Bad Name\": x\n")
+                .contains("not a valid header name")
+        );
+
+        let bad_value = error("api:\n  headers:\n    X-Key: \"s3cret\\nx\"\n");
+        assert!(bad_value.contains("the value of X-Key is not a valid header value"));
+        assert!(!bad_value.contains("s3cret"));
+
+        assert!(
+            error("api:\n  headers:\n    Authorization: x\n")
+                .contains("sets Authorization itself")
+        );
+        assert!(error("api:\n  headers:\n    Sec-WebSocket-Key: x\n").contains("itself"));
+        assert!(
+            error("api:\n  headers:\n    X-Key: a\n    x-key: b\n").contains("set twice")
+        );
     }
 
     #[test]

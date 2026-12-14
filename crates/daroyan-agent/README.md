@@ -25,6 +25,7 @@ curl -fsSL https://daroyan.com/install.sh | sudo DAROYAN_TOKEN=dy_agent_... sh
 | `DAROYAN_API_URL` | `https://daroyan.com` | The API |
 | `DAROYAN_BINARY` | download | A local binary to install instead of the download. `daroyan-docker-read` must be in the same folder |
 | `DAROYAN_COMMANDS` | `0` | `1` lets the agent start, stop and restart units and containers, for `restart` and `agent.commands` |
+| `DAROYAN_HEADERS` | none | Extra headers for every request to the API, as `Name: value`, one per line or separated by commas, for example `CF-Access-Client-Id: x, CF-Access-Client-Secret: y`. To send a value with a comma, put each header on its own line. The script writes them to `api.headers` in a new `agent.yml` |
 | `DAROYAN_PROCESS_IO` | `0` | `1` installs the `daroyan-io` helper, which reads other users' `/proc/<pid>/io` for per-process disk I/O |
 
 The script creates the `daroyan` user, writes `/etc/daroyan/agent.yml` once (a rerun keeps it), and swaps the binary in with a rename, so a rerun upgrades a running agent safely. It installs a systemd unit, or an OpenRC service on Alpine. With Docker installed, `daroyan grants` lets the `daroyan` user run one program through sudo: `/usr/local/bin/daroyan-docker-read`. The user gets no direct access to `docker`.
@@ -87,6 +88,7 @@ Each process entry has exactly one source. The source decides how the agent find
 | --- | --- | --- |
 | `api.url` | `https://daroyan.com` | The API |
 | `api.token` | `DAROYAN_TOKEN` | The install token. The agent uses it only once, to enroll |
+| `api.headers` | none | Extra headers for every request to the API, for example a Cloudflare Access service token. Names and values must be valid HTTP headers. The agent sets `Authorization`, `Host`, `Connection`, `Upgrade`, `Content-Type` and `Sec-WebSocket-*` itself, so these are an error here |
 | `server.name` | hostname | The name in the dashboard when the server enrolls. Later changes are ignored; rename the server in the dashboard |
 | `server.labels` | `[]` | Labels in the dashboard |
 | `processes[].name` | the source value | The label in the dashboard. Names must be unique. Required for `compose` and `labels` |
