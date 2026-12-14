@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderMap;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
@@ -148,7 +149,7 @@ pub async fn run_connection(
     let mut backoff = Duration::from_secs(1);
 
     loop {
-        match connect(&url, token).await {
+        match connect(&url, token, &config.api.headers).await {
             Ok(ws) => {
                 info!("connected to {url}");
                 backoff = Duration::from_secs(1);
@@ -192,8 +193,11 @@ pub async fn run_connection(
 async fn connect(
     url: &str,
     token: &str,
+    headers: &HeaderMap,
 ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>> {
     let mut request = url.into_client_request()?;
+    request.headers_mut().extend(headers.clone());
+
     request
         .headers_mut()
         .insert(AUTHORIZATION, format!("Bearer {token}").parse()?);
@@ -295,6 +299,7 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio_tungstenite::accept_hdr_async;
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
 
     use super::*;
     use crate::collect::Collector;
@@ -393,6 +398,8 @@ mod tests {
             let mut ws =
                 accept_hdr_async(tcp, |request: &Request, response: Response| {
                     assert_eq!(request.headers()["authorization"], "Bearer dy_server_x");
+                    assert_eq!(request.headers()["cf-access-client-id"], "id.access");
+                    assert_eq!(request.headers()["cf-access-client-secret"], "s3cret");
                     Ok(response)
                 })
                 .await
@@ -411,7 +418,10 @@ mod tests {
             seen
         });
 
-        let config = Config::default();
+        let mut config = Config::default();
+        let headers = &mut config.api.headers;
+        headers.insert("cf-access-client-id", HeaderValue::from_static("id.access"));
+        headers.insert("cf-access-client-secret", HeaderValue::from_static("s3cret"));
         let held = HeldProcesses::default();
         let collector = Collector::new();
         let host = crate::collect::host::collect_host(
@@ -433,7 +443,7 @@ mod tests {
         let (_reports_tx, mut reports) = mpsc::channel(1);
         let (_logs_tx, mut logs) = mpsc::channel(1);
         let (_stopping_tx, stopping) = watch::channel(false);
-        let ws = connect(&url, "dy_server_x").await.unwrap();
+        let ws = connect(&url, "dy_server_x", &config.api.headers).await.unwrap();
 
         let seen = tokio::select! {
             biased;

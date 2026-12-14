@@ -229,6 +229,28 @@ curl -fsSL https://monitor.example.com/install.sh | \
 - To let admins start/stop/restart processes from the dashboard, install with
   `DAROYAN_COMMANDS=1` and set `agent: commands: true` in
   `/etc/daroyan/agent.yml` on the host.
+- If the API is behind Cloudflare Access, create a service token in Cloudflare
+  and add `DAROYAN_HEADERS` to the install command. Also send the two headers
+  when you download `install.sh`:
+
+  ```sh
+  curl -fsSL -H "CF-Access-Client-Id: <id>" -H "CF-Access-Client-Secret: <secret>" \
+    https://monitor.example.com/install.sh | \
+    sudo DAROYAN_TOKEN=dy_agent_... DAROYAN_API_URL=https://monitor.example.com \
+    DAROYAN_HEADERS="CF-Access-Client-Id: <id>, CF-Access-Client-Secret: <secret>" sh
+  ```
+
+  The script writes the headers to `api.headers` in a new
+  `/etc/daroyan/agent.yml`. If the file already exists, add them by hand:
+
+  ```yaml
+  api:
+    url: https://monitor.example.com
+    headers:
+      CF-Access-Client-Id: <id>
+      CF-Access-Client-Secret: <secret>
+  ```
+
 - Everything else the agent watches (processes, ports, log files, disks) is set
   in `/etc/daroyan/agent.yml` and `/etc/daroyan/conf.d/*.yml`. See the
   [agent config reference](./crates/daroyan-agent/README.md#config) and

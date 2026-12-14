@@ -8,6 +8,7 @@ API_URL="${DAROYAN_API_URL:-https://daroyan.com}"
 BINARY="${DAROYAN_BINARY:-}"
 COMMANDS="${DAROYAN_COMMANDS:-}"
 PROCESS_IO="${DAROYAN_PROCESS_IO:-}"
+HEADERS="${DAROYAN_HEADERS:-}"
 CONFIG_DIR=/etc/daroyan
 CONFIG="$CONFIG_DIR/agent.yml"
 
@@ -32,6 +33,61 @@ for flag in "$COMMANDS" "$PROCESS_IO"; do
     *) echo "DAROYAN_COMMANDS and DAROYAN_PROCESS_IO take 1 or 0." >&2; exit 1 ;;
   esac
 done
+
+trim() {
+  printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+
+HEADERS_YAML=""
+if [ -n "$HEADERS" ]; then
+  HEADERS_YAML="
+  headers:"
+  seen=" "
+  set -f
+  old_ifs="$IFS"
+  case "$HEADERS" in
+    *"
+"*) IFS="
+" ;;
+    *) IFS=, ;;
+  esac
+  for pair in $HEADERS; do
+    IFS="$old_ifs"
+    if [ -z "$(trim "$pair")" ]; then
+      continue
+    fi
+    case "$pair" in
+      *:*) ;;
+      *) echo "DAROYAN_HEADERS takes Name: value headers, one per line or separated by commas." >&2; exit 1 ;;
+    esac
+    name="$(trim "${pair%%:*}")"
+    value="$(trim "${pair#*:}")"
+    if [ -z "$name" ] || [ -n "$(printf '%s' "$name" | tr -d "A-Za-z0-9!#\$%&'*+.^_\`|~-")" ]; then
+      echo "DAROYAN_HEADERS: \"$name\" is not a valid header name." >&2
+      exit 1
+    fi
+    lower="$(printf '%s' "$name" | tr 'A-Z' 'a-z')"
+    case "$lower" in
+      authorization | host | connection | upgrade | content-type | sec-websocket-*)
+        echo "DAROYAN_HEADERS: the agent sets $name itself. Remove it from DAROYAN_HEADERS." >&2
+        exit 1
+        ;;
+    esac
+    case "$seen" in
+      *" $lower "*) echo "DAROYAN_HEADERS: $name is set twice." >&2; exit 1 ;;
+    esac
+    seen="$seen $lower "
+    if [ "$(printf '%s' "$value" | tr -d '\000-\010\012-\037\177')" != "$value" ]; then
+      echo "DAROYAN_HEADERS: the value of $name is not a valid header value." >&2
+      exit 1
+    fi
+    value="$(printf '%s' "$value" | sed 's/[\\"]/\\&/g')"
+    HEADERS_YAML="$HEADERS_YAML
+    \"$name\": \"$value\""
+  done
+  IFS="$old_ifs"
+  set +f
+fi
 
 # Runs before the binary is replaced, because the new file drops setcap capabilities.
 if [ -z "$COMMANDS" ]; then
@@ -118,7 +174,7 @@ if [ ! -f "$CONFIG" ]; then
   (umask 077 && cat > "$CONFIG") <<EOF
 api:
   url: $API_URL
-  token: $DAROYAN_TOKEN
+  token: $DAROYAN_TOKEN$HEADERS_YAML
 
 server:
   name: $(hostname)
@@ -135,6 +191,8 @@ server:
 # agent:
 #   commands: true
 EOF
+elif [ -n "$HEADERS" ]; then
+  echo "$CONFIG already exists, so DAROYAN_HEADERS was not written. Add the headers under api.headers by hand." >&2
 fi
 chown root:daroyan "$CONFIG"
 chmod 640 "$CONFIG"

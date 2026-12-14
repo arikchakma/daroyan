@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use reqwest::header::{
+    AUTHORIZATION, CONNECTION, CONTENT_TYPE, HOST, HeaderMap, HeaderName, HeaderValue,
+    UPGRADE,
+};
 use serde::de::{self, MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer};
 
@@ -33,6 +37,42 @@ pub struct Api {
     #[serde(default = "default_api_url")]
     pub url: String,
     pub token: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_headers")]
+    pub headers: HeaderMap,
+}
+
+const RESERVED_HEADERS: [HeaderName; 5] =
+    [AUTHORIZATION, HOST, CONNECTION, UPGRADE, CONTENT_TYPE];
+
+fn deserialize_headers<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<HeaderMap, D::Error> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in BTreeMap::<String, String>::deserialize(deserializer)? {
+        let header = HeaderName::try_from(&name).map_err(|_| {
+            de::Error::custom(format!("api.headers: {name:?} is not a valid header name"))
+        })?;
+        if RESERVED_HEADERS.contains(&header)
+            || header.as_str().starts_with("sec-websocket-")
+        {
+            return Err(de::Error::custom(format!(
+                "api.headers: the agent sets {name} itself. Remove it from api.headers"
+            )));
+        }
+
+        let mut value = HeaderValue::try_from(value).map_err(|_| {
+            de::Error::custom(format!(
+                "api.headers: the value of {name} is not a valid header value"
+            ))
+        })?;
+        value.set_sensitive(true);
+
+        if headers.insert(header, value).is_some() {
+            return Err(de::Error::custom(format!("api.headers: {name} is set twice")));
+        }
+    }
+
+    Ok(headers)
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -340,7 +380,11 @@ impl TryFrom<RawProcessCheck> for ProcessCheck {
 
 impl Default for Api {
     fn default() -> Self {
-        Self { url: default_api_url(), token: None }
+        Self {
+            url: default_api_url(),
+            token: None,
+            headers: HeaderMap::new(),
+        }
     }
 }
 
@@ -621,6 +665,52 @@ host:
         assert!(config.processes.is_empty());
         assert_eq!(config.api.url, "https://daroyan.com");
         assert_eq!(config.agent.log_level, "info");
+    }
+
+    #[test]
+    fn reads_api_headers() {
+        let config = parse_config(
+            "
+api:
+  url: https://daroyan.test
+  headers:
+    CF-Access-Client-Id: id.access
+    CF-Access-Client-Secret: s3cret
+",
+        )
+        .unwrap();
+        let headers = &config.api.headers;
+
+        assert_eq!(headers.len(), 2);
+        assert_eq!(headers["cf-access-client-id"], "id.access");
+        assert_eq!(headers["cf-access-client-secret"], "s3cret");
+        assert!(!format!("{config:?}").contains("s3cret"));
+
+        let config = parse_config("api:\n  url: https://daroyan.test\n").unwrap();
+        assert!(config.api.headers.is_empty());
+    }
+
+    #[test]
+    fn rejects_invalid_api_headers() {
+        let error = |text: &str| format!("{:#}", parse_config(text).unwrap_err());
+
+        assert!(
+            error("api:\n  headers:\n    \"Bad Name\": x\n")
+                .contains("not a valid header name")
+        );
+
+        let bad_value = error("api:\n  headers:\n    X-Key: \"s3cret\\nx\"\n");
+        assert!(bad_value.contains("the value of X-Key is not a valid header value"));
+        assert!(!bad_value.contains("s3cret"));
+
+        assert!(
+            error("api:\n  headers:\n    Authorization: x\n")
+                .contains("sets Authorization itself")
+        );
+        assert!(error("api:\n  headers:\n    Sec-WebSocket-Key: x\n").contains("itself"));
+        assert!(
+            error("api:\n  headers:\n    X-Key: a\n    x-key: b\n").contains("set twice")
+        );
     }
 
     #[test]

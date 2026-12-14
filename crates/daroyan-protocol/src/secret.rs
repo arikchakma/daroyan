@@ -245,8 +245,21 @@ impl Masker {
             return Some(masked);
         }
         if word.contains('=') {
-            return mask_assignment(word);
+            if let Some(masked) = mask_assignment(word) {
+                return Some(masked);
+            }
+
+            let colon = word.find(':')?;
+            let start = word[..colon].rfind('=').map_or(0, |equals| equals + 1);
+            return self
+                .mask_header(&word[start..])
+                .map(|masked| format!("{}{masked}", &word[..start]));
         }
+
+        self.mask_header(word).or_else(|| self.mask_program_flag(word))
+    }
+
+    fn mask_header(&mut self, word: &str) -> Option<String> {
         if let Some(name) = word.strip_suffix(':') {
             self.pending = if is_one_of(name, &AUTH_HEADERS) {
                 Pending::Header
@@ -269,6 +282,10 @@ impl Masker {
             }
         }
 
+        None
+    }
+
+    fn mask_program_flag(&mut self, word: &str) -> Option<String> {
         let program = self.program?;
         if let Some(flag) = program.attached_flag()
             && word.len() > flag.len()
@@ -352,6 +369,18 @@ mod tests {
             (
                 "/usr/bin/curl -H x-api-key:k3y https://api.test",
                 "/usr/bin/curl -H x-api-key:[REDACTED] https://api.test",
+            ),
+            (
+                "ENV=DAROYAN_TOKEN=dy_agent_x DAROYAN_HEADERS=CF-Access-Client-Secret: 3f1c9a7e2b8d4f6a, CF-Access-Client-Id: id.access ; COMMAND=/bin/sh",
+                "ENV=DAROYAN_TOKEN=[REDACTED] DAROYAN_HEADERS=CF-Access-Client-Secret: [REDACTED] CF-Access-Client-Id: id.access ; COMMAND=/bin/sh",
+            ),
+            (
+                "ENV=DAROYAN_HEADERS=CF-Access-Client-Id: id.access, CF-Access-Client-Secret: 3f1c9a7e2b8d4f6a ; COMMAND=/bin/sh",
+                "ENV=DAROYAN_HEADERS=CF-Access-Client-Id: id.access, CF-Access-Client-Secret: [REDACTED] ; COMMAND=/bin/sh",
+            ),
+            (
+                "DAROYAN_HEADERS=X-Api-Key:Zx9kQ2mP7vL4nR8tW1yB= sh",
+                "DAROYAN_HEADERS=X-Api-Key:[REDACTED] sh",
             ),
             (
                 "/usr/bin/curl -u admin:hunter2 https://a.test",
