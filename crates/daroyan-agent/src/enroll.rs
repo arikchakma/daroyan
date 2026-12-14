@@ -87,6 +87,7 @@ async fn enroll_server(
 
 #[cfg(test)]
 mod tests {
+    use reqwest::header::HeaderValue;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::task::JoinHandle;
@@ -94,7 +95,6 @@ mod tests {
     use super::*;
     use crate::collect::Collector;
     use crate::collect::host::collect_host;
-    use crate::config::parse_config;
 
     async fn serve_once(response: String) -> (String, JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -117,10 +117,11 @@ mod tests {
     }
 
     async fn enroll(url: &str) -> Result<EnrollResponse> {
-        let config = parse_config(&format!(
-            "api:\n  url: {url}\n  headers:\n    CF-Access-Client-Id: id.access\n    CF-Access-Client-Secret: s3cret\n"
-        ))
-        .unwrap();
+        let mut config = Config::default();
+        config.api.url = url.to_string();
+        let headers = &mut config.api.headers;
+        headers.insert("cf-access-client-id", HeaderValue::from_static("id.access"));
+        headers.insert("cf-access-client-secret", HeaderValue::from_static("s3cret"));
         let collector = Collector::new();
         let host = collect_host(&config.server, &collector.system, &collector.networks);
 

@@ -670,7 +670,13 @@ host:
     #[test]
     fn reads_api_headers() {
         let config = parse_config(
-            "api:\n  url: https://daroyan.test\n  headers:\n    CF-Access-Client-Id: id.access\n    CF-Access-Client-Secret: s3cret\n",
+            "
+api:
+  url: https://daroyan.test
+  headers:
+    CF-Access-Client-Id: id.access
+    CF-Access-Client-Secret: s3cret
+",
         )
         .unwrap();
         let headers = &config.api.headers;

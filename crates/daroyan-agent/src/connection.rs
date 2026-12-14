@@ -299,6 +299,7 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio_tungstenite::accept_hdr_async;
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
 
     use super::*;
     use crate::collect::Collector;
@@ -417,10 +418,10 @@ mod tests {
             seen
         });
 
-        let config = crate::config::parse_config(
-            "api:\n  headers:\n    CF-Access-Client-Id: id.access\n    CF-Access-Client-Secret: s3cret\n",
-        )
-        .unwrap();
+        let mut config = Config::default();
+        let headers = &mut config.api.headers;
+        headers.insert("cf-access-client-id", HeaderValue::from_static("id.access"));
+        headers.insert("cf-access-client-secret", HeaderValue::from_static("s3cret"));
         let held = HeldProcesses::default();
         let collector = Collector::new();
         let host = crate::collect::host::collect_host(
