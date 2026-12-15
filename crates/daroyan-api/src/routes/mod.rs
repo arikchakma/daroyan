@@ -18,6 +18,7 @@ mod metrics;
 pub mod otlp;
 mod overview;
 mod servers;
+mod services;
 mod status_pages;
 mod traces;
 mod uptime_checks;
@@ -50,6 +51,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(mcp_tokens::router())
         .merge(members::router())
         .merge(traces::router())
+        .merge(services::router())
         .merge(metrics::router())
         .merge(overview::router())
 }
