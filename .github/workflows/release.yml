@@ -30,7 +30,7 @@ jobs:
 
       - name: Install cargo-zigbuild
         run: |
-          pip install cargo-zigbuild
+          pip install cargo-zigbuild==0.25.0 ziglang==0.15.2
           rustup target add ${{ matrix.arch }}-unknown-linux-musl
 
       - name: Build the agent
