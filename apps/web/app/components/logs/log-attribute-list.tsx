@@ -1,5 +1,5 @@
 import { LogDetailRow } from '~/components/logs/log-detail-row';
-import { LogFilterActions } from '~/components/logs/log-filter-actions';
+import { LogValueActions } from '~/components/logs/log-value-actions';
 import type { QueryTerm } from '~/utils/log-search';
 
 type LogAttributeListProps = {
@@ -24,7 +24,7 @@ export function LogAttributeList(props: LogAttributeListProps) {
               key={key}
               label={key}
               mono
-              actions={canFilter && <LogFilterActions name={key} value={text} onFilter={onFilter} />}
+              actions={canFilter && <LogValueActions name={key} value={text} onFilter={onFilter} />}
             >
               {text}
             </LogDetailRow>
