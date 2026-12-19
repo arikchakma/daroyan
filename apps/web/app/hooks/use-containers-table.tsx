@@ -8,7 +8,6 @@ import { Dash } from '~/components/ui/dash';
 import { useDataTable } from '~/hooks/use-data-table';
 import type { DataTableFeatures } from '~/lib/table';
 import {
-  getContainerColor,
   getContainerSubtitle,
   getCoresLabel,
   getGroupValues,
@@ -18,7 +17,6 @@ import { formatBytes, formatPercent, formatSpeed } from '~/utils/format';
 
 type ContainerRow = Schemas['ContainerGroup'] & {
   id: string;
-  color: string;
   cpuValues: number[];
   memoryValues: number[];
 };
@@ -57,12 +55,11 @@ function SpeedValue(props: SpeedValueProps) {
 type UseContainersTableOptions = {
   groups: Schemas['ContainerGroup'][];
   points: Schemas['ContainerPoint'][];
-  charted: string[];
   cores: number;
 };
 
 export function useContainersTable(options: UseContainersTableOptions) {
-  const { groups, points, charted, cores } = options;
+  const { groups, points, cores } = options;
 
   const rows = useMemo(() => {
     const values = getGroupValues(points);
@@ -70,11 +67,10 @@ export function useContainersTable(options: UseContainersTableOptions) {
     return groups.map((group) => ({
       ...group,
       id: group.group,
-      color: getContainerColor(charted.indexOf(group.group)),
       cpuValues: values.get(group.group)?.cpu ?? [],
       memoryValues: values.get(group.group)?.memory ?? [],
     }));
-  }, [groups, points, charted]);
+  }, [groups, points]);
 
   const columns = useMemo(
     () =>
@@ -84,13 +80,10 @@ export function useContainersTable(options: UseContainersTableOptions) {
           enableSorting: false,
           meta: { skeleton: 'lines' },
           cell: ({ row }) => (
-            <span className="flex min-w-0 items-center gap-2.5">
-              <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: row.original.color }} />
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="truncate font-medium">{row.original.group}</span>
-                <span className="truncate text-caption font-normal text-text-tertiary">
-                  {getContainerSubtitle(row.original)}
-                </span>
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="truncate font-medium">{row.original.group}</span>
+              <span className="truncate text-caption font-normal text-text-tertiary">
+                {getContainerSubtitle(row.original)}
               </span>
             </span>
           ),

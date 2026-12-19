@@ -46,7 +46,7 @@ export function ContainersSection(props: ContainersSectionProps) {
     () => getContainerSeries(points, charted, (point) => point.mem_used),
     [points, charted]
   );
-  const table = useContainersTable({ groups, points, charted, cores: host.cpu_cores });
+  const table = useContainersTable({ groups, points, cores: host.cpu_cores });
 
   if (!hasContainers || groups.length === 0) {
     return null;

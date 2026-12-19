@@ -11,7 +11,7 @@ const SHOWN_NAMES = 2;
 type ContainerGroup = Schemas['ContainerGroup'];
 type ContainerPoint = Schemas['ContainerPoint'];
 
-export function getContainerColor(index: number) {
+function getContainerColor(index: number) {
   if (index < 0 || index >= CHARTED_CONTAINERS) {
     return 'var(--color-chart-other)';
   }
@@ -94,8 +94,9 @@ export function getContainerSourceLabel(source: ContainerGroup['source']) {
 }
 
 export function getContainerSubtitle(group: ContainerGroup) {
-  const shown = group.names.slice(0, SHOWN_NAMES).join(', ');
-  const hidden = group.names.length - SHOWN_NAMES;
+  const others = group.names.filter((name) => name !== group.group);
+  const shown = others.slice(0, SHOWN_NAMES).join(', ');
+  const hidden = others.length - SHOWN_NAMES;
   const names = hidden > 0 ? `${shown} and ${hidden} more` : shown;
 
   return [names, getContainerSourceLabel(group.source)].filter(Boolean).join(' · ');
