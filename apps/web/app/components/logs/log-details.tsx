@@ -1,6 +1,6 @@
 import { LogAttributeList } from '~/components/logs/log-attribute-list';
 import { LogDetailRow } from '~/components/logs/log-detail-row';
-import { LogFilterActions } from '~/components/logs/log-filter-actions';
+import { LogValueActions } from '~/components/logs/log-value-actions';
 import { formatDuration, getRequestSummary, HTTP_KEYS } from '~/hooks/use-logs-table';
 import type { LogRow } from '~/hooks/use-logs-table';
 import { formatLogStamp } from '~/utils/format';
@@ -37,7 +37,7 @@ export function LogDetails(props: LogDetailsProps) {
           <LogDetailRow label="Server">{line.serverName}</LogDetailRow>
           <LogDetailRow
             label="Source"
-            actions={onFilter && <LogFilterActions name="service" value={line.service} onFilter={onFilter} />}
+            actions={onFilter && <LogValueActions name="service" value={line.service} onFilter={onFilter} />}
           >
             {line.service}
           </LogDetailRow>

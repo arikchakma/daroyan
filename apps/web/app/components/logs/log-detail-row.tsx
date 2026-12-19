@@ -13,10 +13,14 @@ export function LogDetailRow(props: LogDetailRowProps) {
   const { label, mono, children, actions } = props;
 
   return (
-    <div className="group flex items-start gap-3">
+    <div className="group relative flex items-start gap-3">
       <dt className="w-24 shrink-0 truncate text-text-secondary">{label}</dt>
       <dd className={cn('min-w-0 flex-1 wrap-anywhere', mono && 'font-mono text-code')}>{children}</dd>
-      {actions}
+      {actions && (
+        <div className="pointer-events-none absolute -top-1 right-0 rounded-full border border-border-ring bg-surface-default p-0.5 opacity-0 shadow-card group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+          {actions}
+        </div>
+      )}
     </div>
   );
 }
