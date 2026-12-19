@@ -10,7 +10,7 @@ export function LogFilterActions(props: LogFilterActionsProps) {
   const { name, value, onFilter } = props;
 
   return (
-    <div className="flex shrink-0 gap-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+    <div className="flex gap-0.5">
       <button
         type="button"
         onClick={() => onFilter({ key: name, kind: 'text', values: [value], negate: false })}
