@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { LogSheet } from '~/components/logs/log-sheet';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { LevelBadge } from '~/hooks/use-logs-table';
 import type { LogRow } from '~/hooks/use-logs-table';
 import { logQueries } from '~/queries/logs';
@@ -73,7 +74,9 @@ export function TraceLogs(props: TraceLogsProps) {
               className="relative flex h-10 items-center gap-3 border-b border-border-ring px-4 last:border-b-0 hover:bg-surface-row"
             >
               <span className="shrink-0 font-mono text-code-small text-text-secondary tabular-nums">
-                {formatLogClock(line.at)}
+                <TimeTooltip value={line.at} precise>
+                  {formatLogClock(line.at)}
+                </TimeTooltip>
               </span>
               <span className="w-14 shrink-0">
                 <LevelBadge level={line.level} />

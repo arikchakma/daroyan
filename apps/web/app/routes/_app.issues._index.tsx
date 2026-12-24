@@ -7,6 +7,7 @@ import { Button } from '~/components/ui/button';
 import { DataTable } from '~/components/ui/data-table';
 import { EmptyState, NoResults } from '~/components/ui/empty-state';
 import { PageBar } from '~/components/ui/page-bar';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { ViewsToolbar } from '~/components/ui/views-toolbar';
 import { useDataTable } from '~/hooks/use-data-table';
 import { ServiceDot } from '~/hooks/use-traces-table';
@@ -52,12 +53,12 @@ const columns = helper.columns([
   helper.accessor('first_seen_at', {
     header: 'First Seen',
     meta: { width: 130, align: 'right', hideBelow: 'md' },
-    cell: ({ getValue }) => formatRelative(getValue() / 1_000),
+    cell: ({ getValue }) => <TimeTooltip value={getValue() / 1_000}>{formatRelative(getValue() / 1_000)}</TimeTooltip>,
   }),
   helper.accessor('last_seen_at', {
     header: 'Last Seen',
     meta: { width: 130, align: 'right' },
-    cell: ({ getValue }) => formatRelative(getValue() / 1_000),
+    cell: ({ getValue }) => <TimeTooltip value={getValue() / 1_000}>{formatRelative(getValue() / 1_000)}</TimeTooltip>,
   }),
 ]);
 

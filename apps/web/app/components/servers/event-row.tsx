@@ -1,5 +1,6 @@
 import type { Schemas } from '@daroyan/client';
 
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { cn } from '~/utils/classname';
 import { formatEventTime } from '~/utils/format';
 
@@ -50,7 +51,9 @@ export function EventRow(props: EventRowProps) {
       >
         {text}
       </span>
-      <span className="shrink-0 font-mono text-code-small text-text-tertiary">{formatEventTime(event.at)}</span>
+      <TimeTooltip value={event.at} className="shrink-0 font-mono text-code-small text-text-tertiary">
+        {formatEventTime(event.at)}
+      </TimeTooltip>
     </li>
   );
 }

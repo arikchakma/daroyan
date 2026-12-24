@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 
 import { Icon } from '~/components/icons/icon';
 import { Badge } from '~/components/ui/badge';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useDataTable } from '~/hooks/use-data-table';
 import type { DataTableFeatures } from '~/lib/table';
 import { serverQueries } from '~/queries/servers';
@@ -125,7 +126,9 @@ const columns = helper.columns([
     sortFn: 'basic',
     meta: { width: 126, align: 'right', hideBelow: 'sm' },
     cell: ({ getValue }) => (
-      <span className="text-caption text-text-secondary tabular-nums">{formatRowTime(getValue() / 1_000)}</span>
+      <TimeTooltip value={getValue() / 1_000} precise className="text-caption text-text-secondary tabular-nums">
+        {formatRowTime(getValue() / 1_000)}
+      </TimeTooltip>
     ),
   }),
 ]);

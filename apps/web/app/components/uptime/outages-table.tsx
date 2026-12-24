@@ -6,6 +6,7 @@ import { Icon } from '~/components/icons/icon';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { DataTable } from '~/components/ui/data-table';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useDataTable } from '~/hooks/use-data-table';
 import type { DataTableFeatures } from '~/lib/table';
 import { formatClock, formatDate, formatLasted } from '~/utils/format';
@@ -28,9 +29,9 @@ export function OutagesTable(props: OutagesTableProps) {
           enableSorting: false,
           meta: { width: 140 },
           cell: ({ getValue }) => (
-            <span className="font-mono text-code-small">
+            <TimeTooltip value={getValue()} className="font-mono text-code-small">
               {formatDate(getValue())}, {formatClock(Date.parse(getValue()))}
-            </span>
+            </TimeTooltip>
           ),
         }),
         outageHelper.accessor('cause', {

@@ -1,22 +1,26 @@
 import type { ReactNode } from 'react';
 
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { cn } from '~/utils/classname';
 
 type StatProps = {
   label: string;
   value: string;
+  at?: string | number;
   detail?: string;
   valueClassName?: string;
 };
 
 export function Stat(props: StatProps) {
-  const { label, value, detail, valueClassName } = props;
+  const { label, value, at, detail, valueClassName } = props;
 
   return (
     <div className="flex min-w-0 flex-col gap-1 bg-surface-default px-4 py-3.5">
       <span className="text-caption font-medium text-text-secondary">{label}</span>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 whitespace-nowrap">
-        <span className={cn('max-w-full truncate text-body font-semibold text-text-primary', valueClassName)}>{value}</span>
+        <span className={cn('max-w-full truncate text-body font-semibold text-text-primary', valueClassName)}>
+          {at === undefined ? value : <TimeTooltip value={at}>{value}</TimeTooltip>}
+        </span>
         {detail && <span className="max-w-full truncate text-caption font-normal text-text-tertiary">{detail}</span>}
       </div>
     </div>

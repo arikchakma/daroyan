@@ -165,3 +165,46 @@ export function getAverage(values: (number | null | undefined)[]) {
 
   return present.reduce((sum, value) => sum + value, 0) / present.length;
 }
+
+export function formatDistanceLong(value: string | number) {
+  const diff = new Date(value).getTime() - Date.now();
+  const totalMinutes = Math.floor(Math.abs(diff) / 60_000);
+  const days = Math.floor(totalMinutes / 1_440);
+  const hours = Math.floor((totalMinutes % 1_440) / 60);
+  const minutes = totalMinutes % 60;
+
+  if (totalMinutes === 0) {
+    return diff > 0 ? 'in less than a minute' : 'less than a minute ago';
+  }
+
+  const parts = [
+    days > 0 ? pluralize(days, 'day') : null,
+    hours > 0 ? pluralize(hours, 'hour') : null,
+    minutes > 0 ? pluralize(minutes, 'minute') : null,
+  ].filter(Boolean);
+
+  return diff > 0 ? `in ${parts.join(', ')}` : `${parts.join(', ')} ago`;
+}
+
+export function formatZoneLabel(value: string | number, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'shortOffset' }).formatToParts(
+    new Date(value)
+  );
+  const label = parts.find((part) => part.type === 'timeZoneName')?.value ?? timeZone;
+
+  return label === 'GMT' ? 'UTC' : label;
+}
+
+export function getZoneParts(value: string | number, timeZone: string, precise = false) {
+  const date = new Intl.DateTimeFormat('en-US', { timeZone, month: 'long', day: 'numeric', year: 'numeric' });
+  const time = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    fractionalSecondDigits: precise ? 3 : undefined,
+    hour12: true,
+  });
+
+  return { date: date.format(new Date(value)), time: time.format(new Date(value)) };
+}

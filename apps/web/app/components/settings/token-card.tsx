@@ -10,6 +10,7 @@ import { Button } from "~/components/ui/button";
 import { Dialog } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { Menu } from "~/components/ui/menu";
+import { TimeTooltip } from "~/components/ui/time-tooltip";
 import { useCopyToClipboard } from "~/hooks/use-copy-to-clipboard";
 import { queryClient } from "~/lib/query-client";
 import { toast } from "~/lib/toast";
@@ -112,7 +113,7 @@ function TokenRow(props: {
             {prefix}…{token.hint}
           </span>{" "}
           {token.detail && `· ${token.detail} `}· Created{" "}
-          {formatDate(token.created_at)}
+          <TimeTooltip value={token.created_at}>{formatDate(token.created_at)}</TimeTooltip>
         </span>
       </div>
       <span className="shrink-0 text-body text-text-secondary">

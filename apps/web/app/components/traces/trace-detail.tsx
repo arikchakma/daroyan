@@ -10,6 +10,7 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Stat, StatStrip } from '~/components/ui/detail-rail';
 import { PageBar } from '~/components/ui/page-bar';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useCopyToClipboard } from '~/hooks/use-copy-to-clipboard';
 import { ServiceDot } from '~/hooks/use-traces-table';
 import { toast } from '~/lib/toast';
@@ -87,7 +88,7 @@ export function TraceDetail(props: TraceDetailProps) {
               valueClassName={errorCount > 0 ? 'text-tone-critical-fg' : undefined}
             />
             <Stat label="Server" value={server?.name ?? host ?? '—'} />
-            <Stat label="Started" value={formatMicrosClock(root.started_at)} />
+            <Stat label="Started" value={formatMicrosClock(root.started_at)} at={root.started_at / 1_000} />
           </StatStrip>
 
           <section className="flex flex-col gap-3">

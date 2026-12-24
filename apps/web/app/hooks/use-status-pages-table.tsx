@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 
 import { PageStatusBadge, VisibilityBadge } from '~/components/status-pages/status-page-badges';
 import { SortableHeader } from '~/components/ui/sortable-header';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useDataTable } from '~/hooks/use-data-table';
 import { resolveUpdater } from '~/lib/table';
 import type { DataTableFeatures } from '~/lib/table';
@@ -71,7 +72,11 @@ export function useStatusPagesTable(options: UseStatusPagesTableOptions) {
           sortFn: 'basic',
           sortDescFirst: true,
           meta: { width: 130, align: 'right', hideBelow: 'md' },
-          cell: ({ row }) => <span className="text-text-secondary">{formatRelative(row.original.updated_at)}</span>,
+          cell: ({ row }) => (
+            <TimeTooltip value={row.original.updated_at} className="text-text-secondary">
+              {formatRelative(row.original.updated_at)}
+            </TimeTooltip>
+          ),
         }),
       ]),
     []

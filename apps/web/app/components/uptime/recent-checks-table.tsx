@@ -3,6 +3,7 @@ import { createColumnHelper } from '@tanstack/react-table';
 import { useMemo } from 'react';
 
 import { DataTable } from '~/components/ui/data-table';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { UptimeStatusBadge } from '~/components/uptime/uptime-status-badge';
 import { useDataTable } from '~/hooks/use-data-table';
 import type { DataTableFeatures } from '~/lib/table';
@@ -41,7 +42,11 @@ export function RecentChecksTable(props: RecentChecksTableProps) {
           header: 'Time',
           enableSorting: false,
           meta: { width: 120 },
-          cell: ({ getValue }) => <span className="font-mono text-code-small">{formatEventTime(getValue())}</span>,
+          cell: ({ getValue }) => (
+            <TimeTooltip value={getValue()} className="font-mono text-code-small">
+              {formatEventTime(getValue())}
+            </TimeTooltip>
+          ),
         }),
         resultHelper.accessor('status', {
           header: 'Status',

@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 
 import { Icon } from '~/components/icons/icon';
 import { Badge } from '~/components/ui/badge';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { Tooltip } from '~/components/ui/tooltip';
 import { useDataTable } from '~/hooks/use-data-table';
 import type { DataTableFeatures } from '~/lib/table';
@@ -46,7 +47,7 @@ export function useAlertHistoryTable(
           meta: { width: 130 },
           cell: ({ getValue }) => {
             const at = new Date(getValue()).getTime();
-            return `${formatDate(at)}, ${formatClock(at)}`;
+            return <TimeTooltip value={at}>{`${formatDate(at)}, ${formatClock(at)}`}</TimeTooltip>;
           },
         }),
         helper.accessor('resolved_at', {

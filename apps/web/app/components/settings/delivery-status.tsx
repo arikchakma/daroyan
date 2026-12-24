@@ -2,6 +2,7 @@ import type { Schemas } from '@daroyan/client';
 
 import { Icon } from '~/components/icons/icon';
 import { Badge } from '~/components/ui/badge';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { formatRelative } from '~/utils/format';
 
 type DeliveryStatusProps = {
@@ -16,7 +17,8 @@ export function DeliveryStatus(props: DeliveryStatusProps) {
   if (integration.last_status !== 'failed') {
     return (
       <span className="shrink-0 text-body text-text-secondary">
-        Delivered {formatRelative(integration.last_sent_at)}
+        Delivered{' '}
+        <TimeTooltip value={integration.last_sent_at}>{formatRelative(integration.last_sent_at)}</TimeTooltip>
       </span>
     );
   }
@@ -27,7 +29,9 @@ export function DeliveryStatus(props: DeliveryStatusProps) {
           <Icon name="triangle-alert" className="size-3.5" />
           Failed
         </Badge>
-        <span className="text-body whitespace-nowrap text-text-secondary">{formatRelative(integration.last_sent_at)}</span>
+        <TimeTooltip value={integration.last_sent_at} className="text-body whitespace-nowrap text-text-secondary">
+          {formatRelative(integration.last_sent_at)}
+        </TimeTooltip>
       </div>
       {integration.last_error && (
         <span className="max-w-full truncate text-body text-tone-critical-fg" title={integration.last_error}>

@@ -13,6 +13,7 @@ import { ProcessesSection } from '~/components/servers/processes-section';
 import { RestartProcessDialog } from '~/components/servers/restart-process-dialog';
 import { ServerStatusBadge } from '~/components/servers/server-status-badge';
 import { SpecGrid } from '~/components/servers/spec-grid';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import type { MetricRange } from '~/queries/servers';
 import { formatRelative } from '~/utils/format';
 
@@ -72,7 +73,11 @@ export function ServerBody(props: ServerBodyProps) {
             <div className="flex flex-col gap-0.5">
               <p className="text-body font-medium text-tone-critical-fg">{server.name} is not connected</p>
               <p className="text-body text-text-primary">
-                The last report came {server.last_seen_at ? formatRelative(server.last_seen_at) : 'never'}. Check the
+                The last report came {server.last_seen_at ? (
+                  <TimeTooltip value={server.last_seen_at}>{formatRelative(server.last_seen_at)}</TimeTooltip>
+                ) : (
+                  'never'
+                )}. Check the
                 agent on the server with <code className="font-mono text-code">systemctl status daroyan</code>.
               </p>
             </div>

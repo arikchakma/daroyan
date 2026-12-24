@@ -1,6 +1,7 @@
 import { LogAttributeList } from '~/components/logs/log-attribute-list';
 import { LogDetailRow } from '~/components/logs/log-detail-row';
 import { LogValueActions } from '~/components/logs/log-value-actions';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { formatDuration, getRequestSummary, HTTP_KEYS } from '~/hooks/use-logs-table';
 import type { LogRow } from '~/hooks/use-logs-table';
 import { formatLogStamp } from '~/utils/format';
@@ -26,7 +27,7 @@ export function LogDetails(props: LogDetailsProps) {
         <h2 className="text-body font-medium">Details</h2>
         <dl className="flex flex-col gap-2 text-body">
           <LogDetailRow label="Time" mono>
-            {formatLogStamp(line.at)}
+            <TimeTooltip value={line.at} precise>{formatLogStamp(line.at)}</TimeTooltip>
           </LogDetailRow>
           {request && (
             <LogDetailRow label="Request" mono>

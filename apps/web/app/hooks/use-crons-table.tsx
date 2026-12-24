@@ -8,6 +8,7 @@ import { CronRunBars } from '~/components/crons/cron-run-bars';
 import { CronStatusBadge } from '~/components/crons/cron-status-badge';
 import { Dash } from '~/components/ui/dash';
 import { SortableHeader } from '~/components/ui/sortable-header';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useDataTable } from '~/hooks/use-data-table';
 import { resolveUpdater } from '~/lib/table';
 import type { DataTableFeatures } from '~/lib/table';
@@ -99,7 +100,7 @@ export function useCronsTable(options: UseCronsTableOptions) {
             const at = row.original.last_ping_at;
             return (
               <span className="text-text-secondary">
-                {!at ? 'Never' : row.original.paused ? formatDate(at) : formatRelative(at)}
+                {!at ? 'Never' : <TimeTooltip value={at}>{row.original.paused ? formatDate(at) : formatRelative(at)}</TimeTooltip>}
               </span>
             );
           },

@@ -1,6 +1,7 @@
 import { Icon } from '~/components/icons/icon';
 import { IncidentStatusBadge } from '~/components/incidents/incident-badges';
 import { RichText } from '~/components/rich-text/rich-text';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { cn } from '~/utils/classname';
 import { formatClock } from '~/utils/format';
 import { getInitial, getStatusMeta, groupByDay } from '~/utils/incidents';
@@ -75,9 +76,9 @@ function TimelineEntry(props: TimelineEntryProps) {
 
   return (
     <li className="group/entry flex gap-3">
-      <span className="w-11 shrink-0 pt-px text-small text-text-secondary tabular-nums">
+      <TimeTooltip value={update.created_at} className="w-11 shrink-0 pt-px text-small text-text-secondary tabular-nums">
         {formatClock(Date.parse(update.created_at))}
-      </span>
+      </TimeTooltip>
       <span aria-hidden="true" className="flex w-5 shrink-0 flex-col items-center gap-1">
         <Marker update={update} />
         {!isLast && <span className="w-0.5 flex-1 rounded-[1px] bg-border-row" />}
