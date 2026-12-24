@@ -166,8 +166,8 @@ export function getAverage(values: (number | null | undefined)[]) {
   return present.reduce((sum, value) => sum + value, 0) / present.length;
 }
 
-export function formatDistanceLong(value: string | number, now = Date.now()) {
-  const diff = new Date(value).getTime() - now;
+export function formatDistanceLong(value: string | number) {
+  const diff = new Date(value).getTime() - Date.now();
   const totalMinutes = Math.floor(Math.abs(diff) / 60_000);
   const days = Math.floor(totalMinutes / 1_440);
   const hours = Math.floor((totalMinutes % 1_440) / 60);
