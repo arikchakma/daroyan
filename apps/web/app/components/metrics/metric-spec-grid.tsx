@@ -3,6 +3,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { Icon } from '~/components/icons/icon';
 import { Spec } from '~/components/servers/spec';
 import type { SpecProps } from '~/components/servers/spec';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { metricQueries } from '~/queries/metrics';
 import { formatClock, formatCount, formatRelative, pluralize } from '~/utils/format';
 import { formatMetricValue, getSpecReads } from '~/utils/metrics';
@@ -42,7 +43,7 @@ export function MetricSpecGrid(props: MetricSpecGridProps) {
       };
     }),
     { label: 'Series', value: formatCount(metric.series), detail: pluralize(metric.services.length, 'service') },
-    { label: 'Last Point', value: formatClock(metric.last_seen_at), detail: formatRelative(metric.last_seen_at) },
+    { label: 'Last Point', value: formatClock(metric.last_seen_at), at: metric.last_seen_at, detail: formatRelative(metric.last_seen_at) },
   ];
 
   return (

@@ -11,6 +11,7 @@ import { UsageBar } from '~/components/servers/usage-bar';
 import { Dash } from '~/components/ui/dash';
 import { Menu } from '~/components/ui/menu';
 import { SortableHeader } from '~/components/ui/sortable-header';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useDataTable } from '~/hooks/use-data-table';
 import { resolveUpdater } from '~/lib/table';
 import type { DataTableFeatures } from '~/lib/table';
@@ -99,7 +100,11 @@ export function useServersTable(options: UseServersTableOptions) {
           meta: { width: 130, align: 'right' },
           cell: ({ row }) => (
             <span className="text-text-secondary">
-              {row.original.last_seen_at ? formatRelative(row.original.last_seen_at) : 'Never'}
+              {row.original.last_seen_at ? (
+                <TimeTooltip value={row.original.last_seen_at}>{formatRelative(row.original.last_seen_at)}</TimeTooltip>
+              ) : (
+                'Never'
+              )}
             </span>
           ),
         }),

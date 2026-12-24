@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 
 import { Badge } from '~/components/ui/badge';
 import { Dash } from '~/components/ui/dash';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useDataTable } from '~/hooks/use-data-table';
 import type { DataTableFeatures } from '~/lib/table';
 import type { AccessEvent } from '~/utils/access';
@@ -23,7 +24,11 @@ export function useAccessTable(events: AccessEvent[]) {
           header: 'Time',
           enableSorting: false,
           meta: { width: 110 },
-          cell: ({ getValue }) => <span className="tabular-nums">{formatEventTime(getValue())}</span>,
+          cell: ({ getValue }) => (
+            <TimeTooltip value={getValue()} className="tabular-nums">
+              {formatEventTime(getValue())}
+            </TimeTooltip>
+          ),
         }),
         helper.accessor('action', {
           header: 'Event',

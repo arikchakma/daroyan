@@ -11,6 +11,7 @@ import { Dash } from '~/components/ui/dash';
 import { SelectAllCheckbox } from '~/components/ui/select-all-checkbox';
 import { SelectRowCheckbox } from '~/components/ui/select-row-checkbox';
 import { SortableHeader } from '~/components/ui/sortable-header';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useDataTable } from '~/hooks/use-data-table';
 import { resolveUpdater } from '~/lib/table';
 import type { DataTableFeatures } from '~/lib/table';
@@ -136,7 +137,7 @@ export function useAlertRulesTable(options: UseAlertRulesTableOptions) {
           meta: { width: 130, align: 'right', hideBelow: 'sm' },
           cell: ({ row }) =>
             row.original.last_fired_at ? (
-              formatRelative(row.original.last_fired_at)
+              <TimeTooltip value={row.original.last_fired_at}>{formatRelative(row.original.last_fired_at)}</TimeTooltip>
             ) : (
               <Dash />
             ),

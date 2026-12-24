@@ -5,6 +5,7 @@ import { useMemo } from 'react';
 import { Link } from 'react-router';
 
 import { Dash } from '~/components/ui/dash';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { UptimeBars } from '~/components/uptime/uptime-bars';
 import { UptimeStatusBadge } from '~/components/uptime/uptime-status-badge';
 import { SortableHeader } from '~/components/ui/sortable-header';
@@ -108,7 +109,7 @@ export function useUptimeTable(options: UseUptimeTableOptions) {
             const at = row.original.last_checked_at;
             return (
               <span className="text-text-secondary">
-                {!at ? 'Never' : row.original.paused ? formatDate(at) : formatRelative(at)}
+                {!at ? 'Never' : <TimeTooltip value={at}>{row.original.paused ? formatDate(at) : formatRelative(at)}</TimeTooltip>}
               </span>
             );
           },

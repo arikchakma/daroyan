@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 
 import { Badge } from '~/components/ui/badge';
 import { Dash } from '~/components/ui/dash';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useDataTable } from '~/hooks/use-data-table';
 import type { DataTableFeatures } from '~/lib/table';
 import { formatCount, formatRowTime } from '~/utils/format';
@@ -69,7 +70,9 @@ const columns = helper.columns([
     enableSorting: false,
     meta: { width: 126, align: 'right', hideBelow: 'sm' },
     cell: ({ getValue }) => (
-      <span className="text-caption text-text-secondary tabular-nums">{formatRowTime(getValue())}</span>
+      <TimeTooltip value={getValue()} className="text-caption text-text-secondary tabular-nums">
+        {formatRowTime(getValue())}
+      </TimeTooltip>
     ),
   }),
 ]);

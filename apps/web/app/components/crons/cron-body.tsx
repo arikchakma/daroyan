@@ -20,6 +20,7 @@ import { ConfirmDialog } from '~/components/ui/confirm-dialog';
 import { RailRow, RailSection, Stat, StatStrip } from '~/components/ui/detail-rail';
 import { Menu } from '~/components/ui/menu';
 import { PageBar } from '~/components/ui/page-bar';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useCommandActions } from '~/hooks/use-command-actions';
 import { useCopyToClipboard } from '~/hooks/use-copy-to-clipboard';
 import { useIsAdmin } from '~/hooks/use-is-admin';
@@ -160,7 +161,11 @@ export function CronBody(props: CronBodyProps) {
               value={isWaiting ? '—' : (stats?.runs_today ?? 0).toLocaleString('en-US')}
               detail={isWaiting ? undefined : '24 hours'}
             />
-            <Stat label="Last Ping" value={cron.last_ping_at ? formatRelative(cron.last_ping_at) : '—'} />
+            <Stat
+              label="Last Ping"
+              value={cron.last_ping_at ? formatRelative(cron.last_ping_at) : '—'}
+              at={cron.last_ping_at ?? undefined}
+            />
             <Stat
               label="Next Expected"
               value={isWaiting || cron.paused || !cron.next_expected_at ? '—' : isOverdue ? 'Overdue' : formatClock(cron.next_expected_at)}

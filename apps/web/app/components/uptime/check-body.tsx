@@ -12,6 +12,7 @@ import { ConfirmDialog } from '~/components/ui/confirm-dialog';
 import { RailRow, RailSection, Stat, StatStrip } from '~/components/ui/detail-rail';
 import { Menu } from '~/components/ui/menu';
 import { PageBar } from '~/components/ui/page-bar';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { getCheckRules, getNewRulePath } from '~/components/uptime/check-rules';
 import { OutagesTable } from '~/components/uptime/outages-table';
 import { RecentChecksTable } from '~/components/uptime/recent-checks-table';
@@ -164,6 +165,7 @@ export function CheckBody(props: CheckBodyProps) {
             <Stat
               label="Last Outage"
               value={lastOutage ? formatDate(lastOutage.started_at) : 'None'}
+              at={lastOutage?.started_at}
               detail={lastOutage ? getOutageLength(lastOutage) : undefined}
             />
             {isHttp && (

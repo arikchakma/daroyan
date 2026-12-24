@@ -1,6 +1,7 @@
 import type { Schemas } from '@daroyan/client';
 import type { ReactNode } from 'react';
 
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { formatDate } from '~/utils/format';
 import { getTimesText } from '~/utils/rule-form';
 
@@ -35,7 +36,9 @@ export function BacktestBox(props: BacktestBoxProps) {
             {hit.server_name} ·{' '}
             {hit.subject === 'CPU' || hit.subject === 'Memory' || hit.subject === 'Load' ? hit.value : hit.subject}
           </span>
-          <span className="shrink-0 text-text-tertiary">{formatDate(hit.at)}</span>
+          <TimeTooltip value={hit.at} className="shrink-0 text-text-tertiary">
+            {formatDate(hit.at)}
+          </TimeTooltip>
         </div>
       ))}
     </div>

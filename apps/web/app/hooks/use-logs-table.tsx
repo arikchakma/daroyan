@@ -5,6 +5,7 @@ import { useMemo } from 'react';
 
 import { Badge } from '~/components/ui/badge';
 import { Dash } from '~/components/ui/dash';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useDataTable } from '~/hooks/use-data-table';
 import type { DataTableFeatures } from '~/lib/table';
 import { cn } from '~/utils/classname';
@@ -130,7 +131,7 @@ export function useLogsTable(options: UseLogsTableOptions) {
                 )}
               />
               <span className="font-mono whitespace-nowrap text-text-secondary tabular-nums">
-                {formatLogClock(row.original.at)}
+                <TimeTooltip value={row.original.at} precise>{formatLogClock(row.original.at)}</TimeTooltip>
               </span>
             </>
           ),

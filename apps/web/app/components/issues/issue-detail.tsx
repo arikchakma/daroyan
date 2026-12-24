@@ -8,6 +8,7 @@ import { Button } from '~/components/ui/button';
 import { DataTable } from '~/components/ui/data-table';
 import { Stat, StatStrip } from '~/components/ui/detail-rail';
 import { PageBar } from '~/components/ui/page-bar';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useDataTable } from '~/hooks/use-data-table';
 import { ServiceDot } from '~/hooks/use-traces-table';
 import type { DataTableFeatures } from '~/lib/table';
@@ -26,7 +27,11 @@ const columns = helper.columns([
     header: 'Time',
     enableSorting: false,
     meta: { width: 120 },
-    cell: ({ getValue }) => <span className="font-mono text-code-small">{formatEventTime(getValue() / 1_000)}</span>,
+    cell: ({ getValue }) => (
+      <TimeTooltip value={getValue() / 1_000} precise className="font-mono text-code-small">
+        {formatEventTime(getValue() / 1_000)}
+      </TimeTooltip>
+    ),
   }),
   helper.accessor('message', {
     header: 'Message',
@@ -114,8 +119,8 @@ export function IssueDetail(props: IssueDetailProps) {
 
           <StatStrip columns={4}>
             <Stat label="Events" value={formatCount(issue.count)} detail="all time" />
-            <Stat label="First Seen" value={formatDate(firstSeenMs)} detail={formatClock(firstSeenMs)} />
-            <Stat label="Last Seen" value={formatRelative(lastSeenMs)} detail={formatClock(lastSeenMs)} />
+            <Stat label="First Seen" value={formatDate(firstSeenMs)} at={firstSeenMs} detail={formatClock(firstSeenMs)} />
+            <Stat label="Last Seen" value={formatRelative(lastSeenMs)} at={lastSeenMs} detail={formatClock(lastSeenMs)} />
             <Stat label="Service" value={issue.service} />
           </StatStrip>
 

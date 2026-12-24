@@ -18,6 +18,7 @@ import { Menu } from '~/components/ui/menu';
 import { PageBar } from '~/components/ui/page-bar';
 import { SaveBar } from '~/components/ui/save-bar';
 import { Switch } from '~/components/ui/switch';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useCommandActions } from '~/hooks/use-command-actions';
 import { useCopyToClipboard } from '~/hooks/use-copy-to-clipboard';
 import { useIsAdmin } from '~/hooks/use-is-admin';
@@ -332,7 +333,7 @@ export function StatusPageBody(props: StatusPageBodyProps) {
                     to={`/incidents/${incident.id}`}
                     className="outline-none hover:underline focus-visible:underline"
                   >
-                    {formatRelative(incident.started_at)}
+                    <TimeTooltip value={incident.started_at}>{formatRelative(incident.started_at)}</TimeTooltip>
                   </Link>
                 </RailRow>
               ))

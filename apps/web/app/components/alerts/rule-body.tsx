@@ -18,6 +18,7 @@ import { DataTable } from '~/components/ui/data-table';
 import { PageBar } from '~/components/ui/page-bar';
 import { Menu } from '~/components/ui/menu';
 import { Switch } from '~/components/ui/switch';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useAlertHistoryTable } from '~/hooks/use-alert-history-table';
 import { useCommandActions } from '~/hooks/use-command-actions';
 import { useIsAdmin } from '~/hooks/use-is-admin';
@@ -322,7 +323,11 @@ export function RuleBody(props: RuleBodyProps) {
               label="Avg. Duration"
               value={avgMinutes === undefined ? '—' : formatMinutes(avgMinutes)}
             />
-            <Stat label="Last Fired" value={rule.last_fired_at ? formatRelative(rule.last_fired_at) : 'Never'} />
+            <Stat
+              label="Last Fired"
+              value={rule.last_fired_at ? formatRelative(rule.last_fired_at) : 'Never'}
+              at={rule.last_fired_at ?? undefined}
+            />
           </StatStrip>
 
           {firing.length > 0 && (

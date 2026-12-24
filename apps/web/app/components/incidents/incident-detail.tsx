@@ -20,6 +20,7 @@ import { ConfirmDialog } from '~/components/ui/confirm-dialog';
 import { RailRow, RailSection, Stat, StatStrip } from '~/components/ui/detail-rail';
 import { Menu } from '~/components/ui/menu';
 import { PageBar } from '~/components/ui/page-bar';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { useCommandActions } from '~/hooks/use-command-actions';
 import { useCopyToClipboard } from '~/hooks/use-copy-to-clipboard';
 import { useIsAdmin } from '~/hooks/use-is-admin';
@@ -335,7 +336,10 @@ export function IncidentDetail(props: IncidentDetailProps) {
                 return (
                   <RailRow key={`${component.kind}-${component.id}`} label={component.name}>
                     {scheduled && incident.starts_at ? (
-                      <span className="text-text-secondary">From {formatClock(Date.parse(incident.starts_at))}</span>
+                      <span className="text-text-secondary">
+                        From{' '}
+                        <TimeTooltip value={incident.starts_at}>{formatClock(Date.parse(incident.starts_at))}</TimeTooltip>
+                      </span>
                     ) : (
                       <span className={status.className}>{status.label}</span>
                     )}

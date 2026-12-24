@@ -2,6 +2,7 @@ import type { Schemas } from '@daroyan/client';
 import { useState } from 'react';
 
 import { Badge } from '~/components/ui/badge';
+import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { Tooltip } from '~/components/ui/tooltip';
 import { formatClock, pluralize } from '~/utils/format';
 
@@ -117,7 +118,9 @@ export function EventsTile(props: EventsTileProps) {
                 <span className="truncate text-body">{event.title}</span>
                 <span className="truncate text-caption font-normal text-text-tertiary">{event.detail}</span>
               </span>
-              <span className="shrink-0 text-caption font-normal text-text-tertiary">{formatClock(event.at)}</span>
+              <TimeTooltip value={event.at} className="shrink-0 text-caption font-normal text-text-tertiary">
+                {formatClock(event.at)}
+              </TimeTooltip>
             </li>
           ))
         )}
