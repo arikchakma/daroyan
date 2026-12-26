@@ -1047,6 +1047,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/service-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_service_map"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_services"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/services/{service}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_service"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/status-pages": {
         parameters: {
             query?: never;
@@ -2340,6 +2388,8 @@ export interface components {
         /** @enum {string} */
         NoData: "keep" | "alert" | "resolve";
         /** @enum {string} */
+        NodeKind: "service" | "database" | "external";
+        /** @enum {string} */
         Outcome: "problem" | "recovery" | "neutral";
         OverviewUpcoming: {
             items: components["schemas"]["UpcomingItem"][];
@@ -2630,6 +2680,62 @@ export interface components {
         };
         /** @enum {string} */
         ServerStatus: "pending" | "healthy" | "warning" | "down";
+        Service: components["schemas"]["ServiceLatency"] & {
+            /** Format: int64 */
+            errors: number;
+            /** Format: int64 */
+            last_seen_at: number;
+            points: components["schemas"]["ServicePoint"][];
+            /** Format: int64 */
+            requests: number;
+            service: string;
+        };
+        ServiceDetail: components["schemas"]["Service"] & {
+            callees: components["schemas"]["ServiceEdge"][];
+            callers: components["schemas"]["ServiceEdge"][];
+            databases: components["schemas"]["ServiceOperation"][];
+            endpoints: components["schemas"]["ServiceOperation"][];
+            externals: components["schemas"]["ServiceOperation"][];
+            /** Format: int64 */
+            slot_ms: number;
+            /** Format: int64 */
+            until: number;
+        };
+        ServiceEdge: components["schemas"]["ServiceLatency"] & {
+            callee: string;
+            callee_kind: components["schemas"]["NodeKind"];
+            caller: string;
+            /** Format: int64 */
+            errors: number;
+            /** Format: int64 */
+            requests: number;
+        };
+        ServiceLatency: {
+            /** Format: double */
+            p50_us?: number | null;
+            /** Format: double */
+            p95_us?: number | null;
+            /** Format: double */
+            p99_us?: number | null;
+        };
+        ServiceOperation: components["schemas"]["ServiceLatency"] & {
+            /** Format: int64 */
+            errors: number;
+            name: string;
+            /** Format: int64 */
+            requests: number;
+            system?: string | null;
+            /** Format: int64 */
+            total_us: number;
+        };
+        ServicePoint: components["schemas"]["ServiceLatency"] & {
+            /** Format: int64 */
+            at: number;
+            /** Format: int64 */
+            errors: number;
+            /** Format: int64 */
+            requests: number;
+        };
         SlackChannel: {
             id: string;
             name: string;
@@ -4926,6 +5032,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerDetail"];
+                };
+            };
+        };
+    };
+    get_service_map: {
+        parameters: {
+            query?: {
+                /** @description Time in ms. Defaults to 24 hours before `until` */
+                since?: number;
+                /** @description Time in ms. Defaults to the last minute that is fully rolled up, about two minutes ago */
+                until?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceEdge"][];
+                };
+            };
+        };
+    };
+    get_services: {
+        parameters: {
+            query?: {
+                /** @description Time in ms. Defaults to 24 hours before `until` */
+                since?: number;
+                /** @description Time in ms. Defaults to the last minute that is fully rolled up, about two minutes ago */
+                until?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"][];
+                };
+            };
+        };
+    };
+    get_service: {
+        parameters: {
+            query?: {
+                /** @description Time in ms. Defaults to 24 hours before `until` */
+                since?: number;
+                /** @description Time in ms. Defaults to the last minute that is fully rolled up, about two minutes ago */
+                until?: number;
+            };
+            header?: never;
+            path: {
+                service: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceDetail"];
                 };
             };
         };

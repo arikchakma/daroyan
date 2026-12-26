@@ -5,7 +5,7 @@ use duckdb::{Config, Connection};
 const STORAGE_VERSION: &str = "v1.2.0";
 const EXTENSION_DIR: &str = "duckdb_extensions";
 
-const MIGRATIONS: [(&str, &str); 19] = [
+const MIGRATIONS: [(&str, &str); 20] = [
     ("0001_server_states.sql", include_str!("../duckdb/0001_server_states.sql")),
     ("0002_log_lines.sql", include_str!("../duckdb/0002_log_lines.sql")),
     ("0003_log_raw.sql", include_str!("../duckdb/0003_log_raw.sql")),
@@ -28,6 +28,7 @@ const MIGRATIONS: [(&str, &str); 19] = [
         "0019_uptime_packet_loss.sql",
         include_str!("../duckdb/0019_uptime_packet_loss.sql"),
     ),
+    ("0020_span_rollups.sql", include_str!("../duckdb/0020_span_rollups.sql")),
 ];
 
 pub fn open_duckdb(path: &Path) -> duckdb::Result<Connection> {
