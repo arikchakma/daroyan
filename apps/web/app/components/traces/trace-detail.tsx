@@ -159,7 +159,7 @@ export function TraceDetail(props: TraceDetailProps) {
             </div>
           </section>
 
-          <TraceLogs traceId={traceId} startedAt={root.started_at / 1_000} />
+          <TraceLogs traceId={traceId} startedAt={Math.floor(traceStart / 1_000)} endedAt={Math.ceil(traceEnd / 1_000)} />
         </div>
 
         <SpanRail span={selected} />
