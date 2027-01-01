@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { LogSheet } from '~/components/logs/log-sheet';
+import { Skeleton } from '~/components/ui/skeleton';
 import { TimeTooltip } from '~/components/ui/time-tooltip';
 import { LevelBadge } from '~/hooks/use-logs-table';
 import type { LogRow } from '~/hooks/use-logs-table';
@@ -14,19 +15,24 @@ import { OTLP_SERVER_ID, OTLP_SERVER_NAME } from '~/utils/logs';
 const LOG_LIMIT = 50;
 const WAIT_MS = 5_000;
 const RECENT_MS = 2 * 60_000;
-const SLACK_MS = 60 * 60_000;
+const SLACK_MS = 5 * 60_000;
+const SKELETON_ROWS = 3;
 
 type TraceLogsProps = {
   traceId: string;
   startedAt: number;
+  endedAt: number;
 };
 
 export function TraceLogs(props: TraceLogsProps) {
-  const { traceId, startedAt } = props;
+  const { traceId, startedAt, endedAt } = props;
 
   const query = `trace_id:${traceId}`;
-  const { data } = useQuery({
-    ...logQueries.list({ q: query, since: startedAt - SLACK_MS, offset: 0, limit: LOG_LIMIT }, false),
+  const { data, isPending, isError } = useQuery({
+    ...logQueries.list(
+      { q: query, since: startedAt - SLACK_MS, until: endedAt + SLACK_MS, offset: 0, limit: LOG_LIMIT },
+      false
+    ),
     // Log batches arrive a few seconds after the spans, so keep looking while a
     // fresh trace has none yet.
     refetchInterval: (current) =>
@@ -62,6 +68,17 @@ export function TraceLogs(props: TraceLogsProps) {
         )}
       </div>
       <div className="overflow-hidden rounded-2xl border border-border-ring bg-surface-default shadow-card">
+        {isPending &&
+          Array.from({ length: SKELETON_ROWS }, (_, index) => (
+            <div key={index} className="flex h-10 items-center border-b border-border-ring px-4 last:border-b-0">
+              <Skeleton className={index % 2 ? 'w-1/2' : 'w-3/4'} />
+            </div>
+          ))}
+        {isError && !data && (
+          <p className="flex h-10 items-center px-4 text-body text-text-secondary">
+            Could not load the logs for this trace.
+          </p>
+        )}
         {data && lines.length === 0 && (
           <p className="flex h-10 items-center px-4 text-body text-text-secondary">
             No log lines carry this trace ID.
